@@ -1,0 +1,62 @@
+# Kavach + PostgreSQL 16 + MySQL 8.0, all seeded with the same Saffron Bank data.
+#   cp .env.example .env && docker compose up -d --build      then open http://localhost:8765
+# Everything listens on 127.0.0.1 only.
+name: kavach
+
+services:
+  app:
+    build: .
+    image: kavach:1.0.0
+    environment:
+      KAVACH_SECRET: ${KAVACH_SECRET:?set KAVACH_SECRET in .env (any long random string)}
+      KAVACH_PG_URL: postgresql+psycopg://${PG_USER:-saffron}:${PG_PASSWORD:-saffron_local_only}@postgres:5432/saffron_bank
+      KAVACH_MYSQL_URL: mysql+pymysql://${MYSQL_USER:-saffron}:${MYSQL_PASSWORD:-saffron_local_only}@mysql:3306/saffron_bank?charset=utf8mb4
+    ports:
+      - "127.0.0.1:8765:8765"
+    volumes:
+      - kavach-state:/app/state
+    depends_on:
+      postgres: { condition: service_healthy }
+      mysql: { condition: service_healthy }
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16.15
+    environment:
+      POSTGRES_DB: saffron_bank
+      POSTGRES_USER: ${PG_USER:-saffron}
+      POSTGRES_PASSWORD: ${PG_PASSWORD:-saffron_local_only}
+    ports:
+      - "127.0.0.1:55432:5432"
+    volumes:
+      - ./data/sql/postgres:/docker-entrypoint-initdb.d:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d saffron_bank -h 127.0.0.1"]
+      interval: 5s
+      timeout: 5s
+      retries: 60
+
+  mysql:
+    image: mysql:8.0.46
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_0900_ai_ci", "--local-infile=0"]
+    environment:
+      MYSQL_DATABASE: saffron_bank
+      MYSQL_USER: ${MYSQL_USER:-saffron}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-saffron_local_only}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_local_only}
+    ports:
+      - "127.0.0.1:53306:3306"
+    volumes:
+      - ./data/sql/mysql:/docker-entrypoint-initdb.d:ro
+      - mysqldata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 90
+
+volumes:
+  kavach-state:
+  pgdata:
+  mysqldata:

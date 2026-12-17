@@ -1,0 +1,109 @@
+# Kavach: handoff for AI IDEs (Claude Code, Cursor, Copilot, Codex)
+
+Read this first. `README.md` is for people; `docs/design-v3.md` is the visual design; `docs/design.md` is the original one.
+`AGENTS.md` is an identical copy of this file: change both.
+
+## What this is
+
+Hackathon entry for **ZENITH '26, BFSI-01: Smart Data Masking System for PII Protection**
+(https://www.zenith2k26.tech/problem-statements/?id=BFSI-01). Fictional Saffron Bank, synthetic data, 9 tables, 129,260 rows.
+Judged on: an automated PII scanner, a masking engine on at least two databases, and an interactive demo.
+
+## Status (18 December 2026)
+
+Done and checked on the Windows laptop:
+- Engine, API, CLI: 268 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
+- Docker image builds (388 MB, non-root) and the full compose stack runs; parity holds inside it.
+- Console redesigned as "the Masking Machine" (the owner rejected a graph-paper, handwriting version as AI slop); before and
+  after images in `docs/screenshots/`. Tour runs hands-free in 82 seconds. Judge-walkthrough findings fixed.
+- Postman collection (24 requests, 42 checks), load test, accessibility audit script, CI workflow (never run on GitHub yet).
+
+Not done:
+- **AWS deploy.** Needs the AWS CLI, then `aws login --region ap-south-1` by the owner, and their yes to a cost estimate.
+- **Independent red-team pass on the final engine.** Three earlier reviews are fixed and tested; the last one could not run.
+
+## Commands
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1                # databases in WSL Docker + app on :8765
+powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -SqliteOnly
+cd backend; .venv\Scripts\python.exe -m pytest -q                         # Mac and Linux: .venv/bin/python
+npm.cmd --prefix frontend run build                                       # type-check and build; served from frontend/dist
+npm.cmd --prefix frontend run dev                                         # :5173, proxies /api to :8765
+node frontend/art/build.mjs                                               # redraws every illustration into src/art/*.svg
+node scripts/run_postman.mjs
+node scripts/shots.mjs <outDir> scripts/shots.json                        # screenshots; audit.json audits, tour.json times the tour
+backend\.venv\Scripts\python.exe scripts\load_test.py --users 20 --seconds 120   # writes data/performance.json
+python scripts/make_postman.py                                            # rewrites the collection
+```
+
+Docker runs inside WSL (Ubuntu-22.04, as root). WSL stops when idle and the databases with it; `start.ps1` keeps it awake.
+
+## Layout
+
+```
+backend/kavach/
+  api.py         routes, startup thread (scan, seals, known names and identifiers), static console
+  lineage.py     parse, refuse, trace every output column, list everything a column steers (_column_uses), build the
+                 hidden group counts and the per-person check query
+  engine.py      guard -> run -> plan per role and purpose -> mask -> suppress small groups -> exit check -> diary
+  exitcheck.py   second lock: clear cells against keyed digests of the identifiers the bank stores, and card/PAN/SSN shapes
+  purposes.py    why a question is asked; only ever narrows
+  breakglass.py  one field, one record, 15 minutes, two people; a separate door, never a looser query
+  risk.py        k-anonymity of a shown result against the whole table; explainable oddness score per user
+  parity.py      translate a query between databases, compare the masked answers
+  scanner.py detectors.py   tags from headers and values; text patterns, name words, addresses, doubt()
+  masking.py connectors.py store.py auth.py settings.py views.py report.py cli.py
+backend/tests/   test_kavach.py (engine), test_features.py (databases, break-glass, scores, report, CLI)
+frontend/art/    iso.mjs (colour isometric kit), machine.mjs (the hero), spots.mjs (one picture per page), build.mjs
+frontend/src/
+  desk.tsx       all shared state: badge, database, purpose, question, answer. Pages and the tour use only this
+  Tour.tsx       the 90-second tour; every stop calls the same actions a person would
+  toon/          Value.tsx (how each mask is drawn and read aloud), Dhaal.tsx (mascot, six moods), Portrait.tsx (people),
+                 shapes.tsx (Sheet, Pipe, Wave), Stage.tsx (coloured page top), bits.tsx (buttons, chips, notices)
+  pages/         Cover, Ask (Pipeline, Lineage, RiskMeter, Comic, RecordCard), Catalog, Rules, Access, Audit, Proof
+  presets.ts     the ready-made questions, per dialect (cards needs "CARD_NO" quoted in PostgreSQL)
+```
+
+## How the engine decides (keep these)
+
+1. `lineage.analyze` parses in the database's dialect: exactly one SELECT, the 9 tables only, no table functions, variables,
+   reused names in WITH, or non-literal LIMIT. **What runs is regenerated from the parse tree**, without comments; a query with
+   `*` runs in its expanded form so column order can't differ from the analysis.
+2. Each output column is traced to `(table, column, agg, direct)`. Untraceable means `None`, which means redacted. Functions
+   sqlglot doesn't know are untraceable unless in `_PURE_FUNCS`; so is a recursive CTE reading itself.
+3. Tag x role gives the strategy, then the purpose may only tighten it. For non-Admins REVIEW columns use the suggested tag and
+   uncatalogued ones count as PII_HIGH. Admins always see everything.
+4. **Anything computed from a tagged column is redacted** for non-Admins.
+5. SUM/AVG over a plain column of a base table is released only if 5 rows, 5 people in every joined table, and 5 people
+   *contributing* stand behind it, and nobody holds over 60% (`_check_query`, `Groups.too_small`). Then rounded to 3 figures.
+   COUNT needs 5 rows. Totals inside sub-queries are masked; plain inner counts under 5 are hidden.
+6. `_column_uses` lists every place a column steers a result without being shown. Analysts can't filter on identifying data;
+   Support may look up a whole value (noted) but not search inside it. Sorting by PII is blocked (Support may sort by a plain
+   contact column). Free text is searchable for words spelled out in the query, not digits or `@`.
+7. The exit check assumes 1 to 6 can be fooled. Keep it independent of lineage.
+8. Database error text goes to Admins only. Connections are read-only in the database.
+9. Break-glass returns one value from its own endpoint. Never let a grant change what a query returns.
+
+Change the engine only with a test that asserts on **what the role is shown**, on every database that applies.
+Known names and identifiers are read once per process: restart after a bulk load.
+
+## Config
+
+| Variable | Default | |
+|---|---|---|
+| `KAVACH_SECRET` | file in `backend/state/` | signs sessions and tokens; keep stable and secret |
+| `KAVACH_BACKENDS` | `sqlite,postgres,mysql` | |
+| `KAVACH_PG_URL` | `postgresql+psycopg://saffron:saffron_local_only@127.0.0.1:55432/saffron_bank` | |
+| `KAVACH_MYSQL_URL` | `mysql+pymysql://saffron:saffron_local_only@127.0.0.1:53306/saffron_bank?charset=utf8mb4` | |
+| `KAVACH_MAX_ROWS` / `KAVACH_STATEMENT_TIMEOUT_MS` | 500 / 8000 | |
+
+Never commit `.env` or `backend/state/`. Never call or message any phone number in the data.
+
+## Design rules
+
+Flat colour, thick ink, real illustration; tables and controls stay crisp. The page wears the colour of the badge (Admin blue,
+Support orange, Analyst pink; text versions `#1F57D6`, `#B34700`, `#A01F73` are validated for colour blindness). Say things in the
+problem statement's words: `PII_HIGH`, partial, redacted, hashed, `4111-XXXX-XXXX-1111`. Baloo 2, Figtree, Spline Sans Mono,
+self-hosted: the demo must work offline. No handwriting fonts, paper textures or wobbly frames. Every mask has words for screen
+readers, every animation a still version. Run `scripts/audit.json` after UI changes.

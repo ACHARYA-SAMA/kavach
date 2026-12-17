@@ -1,0 +1,25 @@
+{
+  "when": "18 December 2026",
+  "users": 20,
+  "seconds": 120,
+  "requests": 4332,
+  "errors": 0,
+  "rps": 36.1,
+  "backends": {
+    "sqlite": {
+      "queries": 1441,
+      "p50": 37.0,
+      "p95": 147.6
+    },
+    "postgres": {
+      "queries": 1508,
+      "p50": 39.8,
+      "p95": 140.1
+    },
+    "mysql": {
+      "queries": 1383,
+      "p50": 39.8,
+      "p95": 147.8
+    }
+  }
+}

@@ -1,0 +1,910 @@
+{
+  "info": {
+    "name": "Kavach: smart data masking (BFSI-01)",
+    "description": "Run the folders in order. `database` can be sqlite, postgres or mysql (cards columns need quotes in PostgreSQL).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "base",
+      "value": "http://127.0.0.1:8765"
+    },
+    {
+      "key": "database",
+      "value": "sqlite"
+    },
+    {
+      "key": "admin",
+      "value": ""
+    },
+    {
+      "key": "support",
+      "value": ""
+    },
+    {
+      "key": "analyst",
+      "value": ""
+    },
+    {
+      "key": "customer",
+      "value": ""
+    },
+    {
+      "key": "request",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Pick up badges",
+      "item": [
+        {
+          "name": "Pick up the Admin badge",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/login",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"admin_anita\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('admin', pm.response.json().token);",
+                  "pm.test(\"the server decides the role\", () => { pm.expect(pm.response.json().user.role).to.eql('Admin'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pick up the Support badge",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/login",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"support_ravi\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('support', pm.response.json().token);",
+                  "pm.test(\"the server decides the role\", () => { pm.expect(pm.response.json().user.role).to.eql('Support'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Pick up the Analyst badge",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/login",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"analyst_kavya\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('analyst', pm.response.json().token);",
+                  "pm.test(\"the server decides the role\", () => { pm.expect(pm.response.json().user.role).to.eql('Analyst'); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "2. Scanner",
+      "item": [
+        {
+          "name": "See what it tagged",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{admin}}"
+              }
+            ],
+            "url": "{{base}}/api/catalog?backend={{database}}",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "const c = pm.response.json();",
+                  "pm.test(\"the PAN behind col_7 is PII_HIGH\", () => { pm.expect(c.find(x => x.column === 'col_7').tag).to.eql('PII_HIGH'); });",
+                  "pm.test(\"balances are FINANCIAL_CONFIDENTIAL\", () => { pm.expect(c.find(x => x.column === 'curr_bal').tag).to.eql('FINANCIAL_CONFIDENTIAL'); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. One query, three badges",
+      "item": [
+        {
+          "name": "Admin sees cards in full",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{admin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/query",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"backend\": \"{{database}}\",\n  \"sql\": \"SELECT CARD_REF, CARD_NO, NAME_ON_CARD FROM cards ORDER BY CARD_REF LIMIT 3\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "const v = Object.values(pm.response.json().views)[0];",
+                  "pm.test(\"nothing is hidden\", () => { pm.expect(v.columns[1].strategy).to.eql('CLEAR'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Support sees 4111-XXXX-XXXX-1111",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{support}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/query",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"backend\": \"{{database}}\",\n  \"sql\": \"SELECT CARD_REF, CARD_NO, NAME_ON_CARD FROM cards ORDER BY CARD_REF LIMIT 3\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "const v = Object.values(pm.response.json().views)[0];",
+                  "pm.test(\"only the ends of the card show\", () => { pm.expect(v.rows[0][1]).to.match(/^\\d{4}-XXXX-XXXX-\\d{4}$/); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Analyst sees a token",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{analyst}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/query",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"backend\": \"{{database}}\",\n  \"sql\": \"SELECT CARD_REF, CARD_NO, NAME_ON_CARD FROM cards ORDER BY CARD_REF LIMIT 3\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "const v = Object.values(pm.response.json().views)[0];",
+                  "pm.test(\"the card is a token\", () => { pm.expect(v.rows[0][1]).to.match(/^tok_[0-9a-f]{12}$/); });",
+                  "pm.test(\"the name is redacted\", () => { pm.expect(v.rows[0][2]).to.eql('[PERSON_NAME]'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "All three side by side",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{admin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/query/compare",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"backend\": \"{{database}}\",\n  \"sql\": \"SELECT CARD_REF, CARD_NO, NAME_ON_CARD FROM cards ORDER BY CARD_REF LIMIT 3\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.test(\"three views of one fetch\", () => { pm.expect(Object.keys(pm.response.json().views)).to.have.members(['Admin', 'Support', 'Analyst']); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A purpose takes away what it doesn't need",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{support}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/query",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"backend\": \"{{database}}\",\n  \"sql\": \"SELECT cust_nm, curr_bal FROM customers JOIN accounts ON accounts.customer_id = customers.customer_id LIMIT 3\",\n  \"limit\": 5,\n  \"purpose\": \"kyc_verification\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "const v = Object.values(pm.response.json().views)[0];",
+                  "pm.test(\"no balances for KYC\", () => { pm.expect(v.columns[1].strategy).to.eql('REDACT'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Every database gives the same answer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{analyst}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/parity",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"backend\": \"{{database}}\",\n  \"sql\": \"SELECT CARD_REF, CARD_NO, NAME_ON_CARD FROM cards ORDER BY CARD_REF LIMIT 3\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.test(\"same masking everywhere\", () => { const r = pm.response.json(); pm.expect(r.compared < 2 || r.rules_match).to.eql(true); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "4. What gets refused",
+      "item": [
+        {
+          "name": "Writing",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{support}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/query",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"backend\": \"{{database}}\",\n  \"sql\": \"UPDATE accounts SET curr_bal = 0\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.test(\"refused\", () => { pm.expect(pm.response.json().error.code).to.eql('NOT_A_READ'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Searching inside phone numbers",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{analyst}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/query",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"backend\": \"{{database}}\",\n  \"sql\": \"SELECT customer_id FROM customers WHERE mob_no LIKE '99999%'\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.test(\"blocked\", () => { pm.expect(pm.response.json().error.code).to.eql('INFERENCE_GUARD'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Support changing a rule",
+          "request": {
+            "method": "PUT",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{support}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/policy",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"tag\": \"PII_HIGH\",\n  \"role\": \"Support\",\n  \"strategy\": \"CLEAR\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "No badge at all",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/api/catalog",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "5. Break-glass",
+      "item": [
+        {
+          "name": "Find a customer",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{support}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/query",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"backend\": \"{{database}}\",\n  \"sql\": \"SELECT customer_id, mob_no FROM customers ORDER BY customer_id DESC LIMIT 1\",\n  \"limit\": 5\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "const v = Object.values(pm.response.json().views)[0];",
+                  "pm.collectionVariables.set('customer', v.rows[0][0]);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Support asks to see one phone number",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{support}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/breakglass",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"backend\": \"{{database}}\",\n  \"table\": \"customers\",\n  \"column\": \"mob_no\",\n  \"key_column\": \"customer_id\",\n  \"key_value\": \"{{customer}}\",\n  \"reason\": \"Caller lost their phone, need the old number blocked\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"asked, or already waiting\", () => { pm.expect(pm.response.code).to.be.oneOf([200, 409]); });",
+                  "if (pm.response.code === 200) pm.collectionVariables.set('request', pm.response.json().id);"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Not yet",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{support}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/breakglass/{{request}}/reveal",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 403', () => pm.response.to.have.status(403));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "An Admin allows it",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{admin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/breakglass/{{request}}/decision",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"approve\": true,\n  \"note\": \"Verified by callback\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Support sees that one field",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{support}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/breakglass/{{request}}/reveal",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.test(\"one value, with an end time\", () => { const r = pm.response.json(); pm.expect(r.value).to.be.a('string'); pm.expect(r.expires_at).to.be.above(0); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "The Admin takes it back",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{admin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/breakglass/{{request}}/revoke",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "6. Proof",
+      "item": [
+        {
+          "name": "No stored row has changed",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{support}}"
+              }
+            ],
+            "url": "{{base}}/api/integrity?backend={{database}}",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.test(\"all 129,260 rows match\", () => { const r = pm.response.json(); pm.expect(r.intact).to.eql(true); pm.expect(r.rows).to.eql(129260); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "It's all in the diary",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{admin}}"
+              }
+            ],
+            "url": "{{base}}/api/audit?limit=20",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.test(\"entries are there\", () => { pm.expect(pm.response.json().length).to.be.above(0); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Who is behaving oddly",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{admin}}"
+              }
+            ],
+            "url": "{{base}}/api/risk/users",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Compliance report",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/api/report?backend={{database}}&token={{admin}}",
+            "description": ""
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.test(\"maps to DPDP\", () => { pm.expect(pm.response.text()).to.include('DPDP Act 2023'); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

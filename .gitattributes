@@ -1,0 +1,6 @@
+* text=auto eol=lf
+# the bank data must stay byte for byte as the organisers made it
+data/** -text
+*.ps1 text eol=crlf
+*.db binary
+*.png binary

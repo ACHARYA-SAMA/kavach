@@ -1,0 +1,21 @@
+[
+  { "name": "a1-ask", "role": "Support", "hash": "#query", "js": "$$('.menu li button')[0].click(); await w(1800); AUDIT" },
+  { "name": "a2-ask-analyst", "role": "Analyst", "hash": "#query", "js": "$$('.menu li button')[1].click(); await w(1800); AUDIT" },
+  { "name": "a3-compare", "role": "Admin", "hash": "#query", "js": "$$('.menu li button')[0].click(); await w(1200); btn('Compare').click(); await w(1800); AUDIT" },
+  { "name": "a4-blocked", "role": "Analyst", "hash": "#query", "js": "btn('Sort a guess').click(); await w(1500); AUDIT" },
+  { "name": "a5-catalog", "role": "Admin", "hash": "#scanner", "js": "await w(800); AUDIT" },
+  { "name": "a6-rules", "role": "Admin", "hash": "#policy", "js": "await w(800); AUDIT" },
+  { "name": "a7-access", "role": "Admin", "hash": "#access", "js": "await w(800); AUDIT" },
+  { "name": "a8-diary", "role": "Admin", "hash": "#audit", "js": "await w(800); AUDIT" },
+  { "name": "a9-proof", "role": "Admin", "hash": "#integrity", "js": "await w(2500); AUDIT" },
+  { "name": "a10-sign-in", "js": "AUDIT" },
+  { "name": "a11-ask-1024", "role": "Support", "hash": "#query", "width": 1024, "height": 768, "js": "$$('.menu li button')[0].click(); await w(1800); AUDIT" },
+  { "name": "a12-compare-1024", "role": "Admin", "hash": "#query", "width": 1024, "height": 768, "js": "$$('.menu li button')[0].click(); await w(1200); btn('Compare').click(); await w(1800); AUDIT" },
+  { "name": "a13-catalog-1024", "role": "Admin", "hash": "#scanner", "width": 1024, "height": 768, "js": "await w(800); AUDIT" },
+  { "name": "a14-rules-1024", "role": "Admin", "hash": "#policy", "width": 1024, "height": 768, "js": "await w(800); AUDIT" },
+  { "name": "a15-proof-1024", "role": "Admin", "hash": "#integrity", "width": 1024, "height": 768, "js": "await w(2000); AUDIT" },
+  { "name": "a16-ask-phone", "role": "Support", "hash": "#query", "width": 390, "height": 844, "js": "$$('.menu li button')[0].click(); await w(1800); AUDIT" },
+  { "name": "a17-catalog-phone", "role": "Admin", "hash": "#scanner", "width": 390, "height": 844, "js": "await w(800); AUDIT" },
+  { "name": "a18-sign-in-phone", "width": 390, "height": 844, "js": "AUDIT" },
+  { "name": "a19-reduced", "role": "Support", "hash": "#query", "reduced": true, "js": "$$('.menu li button')[0].click(); await w(1500); return document.getAnimations().filter(a => a.playState === 'running').length + ' animations running'" }
+]
