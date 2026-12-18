@@ -3,7 +3,9 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+import re
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import Any, Callable
@@ -33,6 +35,10 @@ def effective_tag(entry: dict | None, role: str) -> str:
     return ""
 EXACT_LOOKUP = {"EQ", "IN", "NULLSAFEEQ"}
 MIN_GROUP = 5          # aggregates over fewer rows or people than this are suppressed for non-Admins
+MAX_TYPED = 3          # whole personal values one query may look someone up by: a long list is guessing
+MAX_LOOKUPS = 20       # such queries per person in LOOKUP_WINDOW_S
+LOOKUP_WINDOW_S = 900
+COMMON_WORD = 20       # a word in this many different texts is ordinary enough to search for
 MAX_SHARE = 0.6        # so are totals where one person holds more than this share
 
 
@@ -98,6 +104,7 @@ class MaskingEngine:
         self.store = store
         self.masker = masker
         self._names: dict[tuple, frozenset[str]] = {}
+        self._words: dict[tuple, frozenset[str]] = {}
         self.exit = ExitCheck(masker.secret)
         self.reid = Reidentification()
         self._keys: dict[tuple[str, str], list[str]] = {}
@@ -122,8 +129,9 @@ class MaskingEngine:
         return self.masker.scrub(text, {t: REDACT for t in TAGS}, self.known_names(backend, catalog))[0]
 
     # ------------------------------------------------------------ guard
-    def guard(self, analysis: Analysis, role: str, catalog: dict) -> Guard:
+    def guard(self, analysis: Analysis, role: str, catalog: dict, backend: connectors.Backend) -> Guard:
         g = Guard()
+        typed = 0
         for use in analysis.uses:
             if use.table == "?" and role != "Admin":
                 g.blocked = True
@@ -150,16 +158,26 @@ class MaskingEngine:
                                     "message": f"Sorting by {ident} would show whose {label} comes first, and a guess slipped "
                                                f"into the list could close in on one. {role} can't sort by it."})
                 continue
-            if tag == FREE_TEXT and role == "Support" and use.clause == "filter" and use.bare and use.op in EXACT_LOOKUP:
+            lookup = use.clause == "filter" and use.bare and use.op in EXACT_LOOKUP
+            if lookup and (tag in (PII_HIGH, PII_MEDIUM) and role != "Analyst" or tag == FREE_TEXT and role == "Support"):
+                typed += use.typed
+                if not use.typed or typed > MAX_TYPED:
+                    # letters joined up inside the query would try every PAN there is in one go
+                    g.blocked = True
+                    g.flags.append({"level": "block", "code": "SEARCH_ORACLE",
+                                    "message": f"To look someone up by {ident}, write the whole value in quotes, {MAX_TYPED} at most. "
+                                               f"Values worked out inside the query, or long lists of them, are a way to guess."})
+                    continue
+            if tag == FREE_TEXT and role == "Support" and lookup:
                 g.flags.append({"level": "warn", "code": "PII_LOOKUP",
                                 "message": f"A record was looked up by the exact value of {ident}. That's allowed for Support, and noted."})
                 continue
-            if tag == FREE_TEXT and (use.clause == "filter" and not use.word_search
+            if tag == FREE_TEXT and (use.clause == "filter" and not self._ordinary(use.patterns, backend, catalog)
                                      or use.clause == "group" and not use.bare):
                 g.blocked = True
                 g.flags.append({"level": "block", "code": "SEARCH_ORACLE",
-                                "message": f"{ident} can be searched for words, but not for digits, e-mail addresses or pieces of "
-                                           f"the text: people type card and phone numbers into it."})
+                                "message": f"{ident} can be searched for everyday words, but not for names, digits, e-mail addresses or "
+                                           f"pieces of words: people type private details into it."})
                 continue
             if use.clause == "filter" and role == "Analyst" and tag in IDENTIFYING:
                 g.blocked = True
@@ -190,6 +208,24 @@ class MaskingEngine:
             # shortcut: read once per process; restart after a bulk load of customers with new names
             self._names[key] = COMMON_NAMES | name_words(n for t, c in cols for n in backend.distinct(t, c))
         return self._names[key]
+
+    def common_words(self, backend: connectors.Backend, catalog: dict) -> frozenset[str]:
+        """Whole words many free texts use and no name does. Searching for anything else spells a name out letter by
+        letter: '%my name is S%', then '%my name is Su%'."""
+        cols = tuple(sorted((e["table"], e["column"]) for e in catalog.values() if e["tag"] == FREE_TEXT))
+        key = (backend.key, cols)
+        if key not in self._words:
+            seen = Counter(w for t, c in cols for text in backend.distinct(t, c) for w in set(re.findall(r"[^\W\d_]{3,}", text.lower())))
+            names = {n for n in self.known_names(backend, catalog) if len(n) > 3}
+            starts = {n[:i] for n in names for i in range(5, len(n) + 1)}      # payment notes cut names short: bhattach
+            self._words[key] = frozenset(
+                w for w, n in seen.items() if n >= COMMON_WORD and w not in starts
+                and not any(w[:i] in names for i in range(4, len(w) + 1))) - self.known_names(backend, catalog)
+        return self._words[key]
+
+    def _ordinary(self, patterns: tuple[str, ...], backend: connectors.Backend, catalog: dict) -> bool:
+        words = [w for p in patterns for w in re.findall(r"[^\W\d_]+", p.lower())]
+        return bool(words) and not any("_" in p for p in patterns) and set(words) <= self.common_words(backend, catalog)
 
     # ------------------------------------------------------------ planning
     @staticmethod
@@ -342,18 +378,25 @@ class MaskingEngine:
         hides = self.hides(role, catalog, policy, chosen[role]) if roles == [role] and role != "Admin" else None
         try:
             analysis = analyze(sql, backend.dialect, backend.schema(), _person_keys(catalog), hides)
+        except RecursionError:
+            return stopped("REJECTED", "TOO_COMPLEX", "This question is too deeply nested to check. Ask it more simply.", at="check")
         except QueryRejected as e:
             return stopped("REJECTED", e.code, e.message,
                            at="trace" if e.code == "LINEAGE_ERROR" else "parse" if e.code == "PARSE_ERROR" else "check")
         pipeline += [{"step": "parse", "ms": analysis.parse_ms}, {"step": "trace", "ms": analysis.trace_ms}]
 
         t1 = time.perf_counter()
-        guards = {r: self.guard(analysis, r, catalog) for r in roles}
+        guards = {r: self.guard(analysis, r, catalog, backend) for r in roles}
         pipeline.insert(1, {"step": "check", "ms": ms(t1)})
         if all(g.blocked for g in guards.values()):
             flags = guards[roles[0]].flags
             worst = next((f for f in flags if f["level"] == "block"), flags[0])
             return stopped("BLOCKED", "INFERENCE_GUARD", worst["message"], flags, at="check")
+
+        asked = guards[role].flags if role in guards else []
+        if any(f["code"] == "PII_LOOKUP" for f in asked) and self.store.lookups(user["username"], time.time() - LOOKUP_WINDOW_S) >= MAX_LOOKUPS:
+            msg = f"You have looked people up by a personal value {MAX_LOOKUPS} times in {LOOKUP_WINDOW_S // 60} minutes. Wait a while, or ask for the field you need."
+            return stopped("BLOCKED", "LOOKUP_LIMIT", msg, [{"level": "block", "code": "LOOKUP_LIMIT", "message": msg}], at="check")
 
         scope = self.scope(user, backend, catalog)
         run_sql, counted_sql, check_sql = analysis.sql, analysis.counted_sql, analysis.check_sql
@@ -381,7 +424,8 @@ class MaskingEngine:
                 names, rows, truncated = backend.run(run_sql, limit)
         except Exception as e:  # noqa: BLE001 - database errors are reported, not raised
             msg = str(e).splitlines()[0][:300]
-            out = stopped("DB_ERROR", "DB_ERROR", msg, at="run")
+            # the lookup still counts: whether it failed can depend on whether it matched
+            out = stopped("DB_ERROR", "DB_ERROR", msg, [*asked, {"level": "warn", "code": "DB_ERROR", "message": ""}], at="run")
             if role != "Admin":
                 # error text can quote stored values (cast errors, XPath errors): only Admins see it
                 out["error"]["message"] = (
@@ -437,7 +481,8 @@ class MaskingEngine:
             if fail_closed:
                 flags.append({"level": "warn", "code": "FAIL_CLOSED",
                               "message": "Result shape did not match the analysed query: every column masked."})
-            masked_cols_all.update(p.name for p in plans if p.strategy != CLEAR)
+            # the bank's own column names: a title the user made up could hold anything
+            masked_cols_all.update(c for p in plans if p.strategy != CLEAR for c in [s["column"] for s in p.sources] or ["untraced"])
             mask_ms = ms(t2)
             mask_total += mask_ms
             views[r] = {

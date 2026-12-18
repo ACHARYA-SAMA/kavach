@@ -239,7 +239,7 @@ included: 4,332 questions, no errors.
 | PostgreSQL | 40 ms | 140 ms |
 | MySQL | 40 ms | 148 ms |
 
-A full scan of 120 columns takes about 2 seconds per database. The first page load is 93 kB of JavaScript.
+A full scan of 120 columns takes about 2 seconds per database. The first page load is about 100 kB of JavaScript.
 
 ## Security model and limits
 
@@ -250,7 +250,10 @@ What non-Admins can't do, with tests for each (`backend/tests`):
 - Learn it from a blank cell or an error either. `CASE WHEN pan_no LIKE 'O%' THEN 1 END` is never computed for them: Kavach
   replaces it before the database sees it, so a right guess looks exactly like a wrong one.
 - Learn a hidden value by filtering, sorting, grouping, joining on an expression, `LIMIT`, `INTERSECT` or window functions.
-  Support may look someone up by a whole value, which is noted in the audit trail.
+  Support and branch staff may look someone up by a whole value they type out: 3 values a query, 20 such queries in 15 minutes, each
+  noted in the audit trail. Values worked out inside the query are refused, because joined-up letters would try every PAN at once.
+- Spell out a name from free text. Only everyday words can be searched for, never names, digits or pieces of words.
+- Read a value from the number of rows. Table functions and `VALUES` lists are refused.
 - Get anything out of a function Kavach doesn't know: its output is redacted.
 
 What is still possible, on purpose or by nature:
@@ -259,6 +262,8 @@ What is still possible, on purpose or by nature:
   can retag any column.
 - Branch staff can still browse their own branch, masked. Every question is logged and unusual use raises a score, but nothing
   locks them out automatically yet. No software stops someone photographing a screen.
+- The lookup limits slow guessing down; they don't end it. A masked birth date shows the year, so someone patient could still find
+  the day in a couple of hours, leaving a trail of lookups.
 - Any role can filter and sort by balances, so a patient user can bracket one. The audit trail shows it.
 - Totals are rounded to 3 significant figures. That blunts comparing two totals, but it is not differential privacy.
 - Free-text scrubbing is best effort. On this data no full name stored in a name column survives; a name the bank has never
@@ -295,7 +300,7 @@ node scripts/run_postman.mjs                    # from the repo root, with the a
 node scripts/shots.mjs out scripts/audit.json   # contrast, names, sizes and overflow on every page
 ```
 
-[CI](.github/workflows/ci.yml) runs 350 tests against live SQLite, PostgreSQL 16 and MySQL 8 on every pull request, builds the
+[CI](.github/workflows/ci.yml) runs 377 tests against live SQLite, PostgreSQL 16 and MySQL 8 on every pull request, builds the
 console, builds the Docker image and runs the Postman collection against it.
 
 | File | Covers |
@@ -303,7 +308,7 @@ console, builds the Docker image and runs the Postman collection against it.
 | [`test_kavach.py`](backend/tests/test_kavach.py) | Scanner, masks, and the attacks: each known way to trick the engine is a test |
 | [`test_features.py`](backend/tests/test_features.py) | The three databases agree, break-glass, scores, report, command line |
 | [`test_hardening.py`](backend/tests/test_hardening.py) | Sign-in, audit trail, Support's assigned customers |
-| [`test_leaks.py`](backend/tests/test_leaks.py) | Answers that leak without being shown: blank cells, errors, system tables, weak secrets |
+| [`test_leaks.py`](backend/tests/test_leaks.py) | Answers that leak without being shown: blank cells, errors, row counts, guessed values, weak secrets |
 | [`test_branch.py`](backend/tests/test_branch.py) | Teller and Manager limits, and who may approve whom |
 
 ## Repo map

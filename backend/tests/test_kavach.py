@@ -128,7 +128,7 @@ def test_support_sees_partial_analyst_sees_tokens():
 
 
 def test_free_text_is_scrubbed_for_support():
-    v = view(run(SUPPORT, "SELECT notes FROM support_tickets WHERE notes LIKE 'Called cust on%' LIMIT 1"))
+    v = view(run(SUPPORT, "SELECT notes FROM support_tickets WHERE notes LIKE 'Called cust%' LIMIT 1"))
     assert v["columns"][0]["strategy"] == "SCRUB"
     assert v["spans"], "masked spans should be reported"
 
@@ -515,7 +515,7 @@ def test_postgres_distinct_on_is_inspected():
 
 def test_hex_patterns_do_not_pass_as_word_searches():
     a = analyze("SELECT txn_id FROM transactions WHERE narration LIKE 0x2534313131", "mysql", schema())
-    assert not any(u.word_search for u in a.uses if u.column == "narration")
+    assert not any(u.patterns or u.typed for u in a.uses if u.column == "narration")
 
 
 @pytest.mark.parametrize("who,sql", [

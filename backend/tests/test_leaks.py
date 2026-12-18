@@ -4,11 +4,13 @@ import os
 import stat
 import subprocess
 import sys
+import time
 
 import pytest
 from test_kavach import ADMIN, ANALYST, SUPPORT, client, run, view
 
-from kavach import api, auth, connectors, settings
+from kavach import api, auth, connectors, engine, settings
+from kavach.lineage import QueryRejected, analyze
 
 LIVE = [k for k, b in connectors.backends().items() if b.status()["online"]]
 FAILS = {"sqlite": "abs(-9223372036854775807 - 1)", "postgres": "1 / (length(pan_no) - length(pan_no))",
@@ -108,3 +110,63 @@ def test_only_admins_see_why_a_database_is_down(monkeypatch):
     monkeypatch.setattr(api.connectors.Backend, "status", lambda self: dict(down))
     assert "saffron" in client.get("/api/backends", headers=ADMIN).text
     assert "saffron" not in client.get("/api/backends", headers=SUPPORT).text
+
+
+# ---------------------------------------------------------------- guessing whole values
+def letters(chars: str, name: str) -> str:
+    return "(" + " UNION ALL ".join(f"SELECT '{c}' AS {name}" for c in chars) + ")"
+
+
+@pytest.mark.parametrize("backend", LIVE)
+@pytest.mark.parametrize("match", [
+    "k.pan_no = CONCAT(a.l, b.l, 'SPG0000G')", "k.pan_no = (SELECT 'OFSPG0000G')", "k.pan_no IN (SELECT CONCAT(a.l, b.l, 'SPG0000G'))",
+    "k.pan_no IN ('OFSPG0000G', 'OFSPG0000H', 'OFSPG0000I', 'OFSPG0000J')",
+    "(k.pan_no = 'OFSPG0000G' OR k.pan_no = 'OFSPG0000H' OR k.pan_no = 'OFSPG0000I' OR k.pan_no = 'OFSPG0000J')",
+    "k.pan_no = 0"])
+def test_a_query_cannot_try_many_values(match, backend):
+    sql = f"SELECT a.l, b.l AS l2 FROM {letters('OPQ', 'l')} a CROSS JOIN {letters('EFG', 'l')} b CROSS JOIN kyc_records k WHERE {match}"
+    if backend != "mysql":
+        sql = sql.replace("CONCAT(a.l, b.l, 'SPG0000G')", "a.l || b.l || 'SPG0000G'")
+    assert run(SUPPORT, sql, backend)["error"]["code"] == "INFERENCE_GUARD"
+
+
+def test_looking_people_up_one_after_another_runs_out(monkeypatch):
+    api.store.start_over()
+    monkeypatch.setattr(engine, "MAX_LOOKUPS", 3)
+    sql = "SELECT customer_id FROM customers WHERE mob_no = '{}'"
+    for i in range(3):      # a failed one counts as well: whether it failed can depend on the match
+        r = run(SUPPORT, sql.format(i) + (" OR abs(-9223372036854775807 - 1) = 1" if i else ""))
+        assert r["ok"] or r["error"]["code"] == "DB_ERROR"
+    assert run(SUPPORT, sql.format("9999962618"))["error"]["code"] == "LOOKUP_LIMIT"
+    assert run(SUPPORT, "SELECT city FROM customers")["ok"] and run(ADMIN, sql.format("9999962618"))["ok"]
+    api.store.start_over()
+
+
+# ---------------------------------------------------------------- rows, words and size
+@pytest.mark.parametrize("made", ["CROSS JOIN LATERAL generate_series(1, ascii(k.pan_no)) g", ", UNNEST(array_fill(0, ARRAY[ascii(k.pan_no)])) u",
+                                  "CROSS JOIN LATERAL (VALUES (k.pan_no)) v(a)", ", ROWS FROM (generate_series(1, ascii(k.pan_no))) g"])
+def test_the_number_of_rows_cannot_spell_a_value(made):
+    with pytest.raises(QueryRejected) as e:
+        analyze(f"SELECT k.kyc_id FROM kyc_records k {made}", "postgres", connectors.get("sqlite").schema())
+    assert e.value.code == "UNKNOWN_TABLE"
+
+
+@pytest.mark.parametrize("h", [SUPPORT, ANALYST])
+def test_names_cannot_be_spelled_out_of_free_text(h):
+    for pattern in ("%my name is s%", "%sre%", "%sreeparna%", "%name is ____ %", "%harleenkaur%", "%bhattach%"):
+        assert run(h, f"SELECT ticket_id FROM support_tickets WHERE ticket_text LIKE '{pattern}'")["error"]["code"] == "INFERENCE_GUARD", pattern
+    assert run(h, "SELECT COUNT(*) FROM support_tickets WHERE ticket_text LIKE '%refund%' OR ticket_text LIKE '%card%'")["ok"]
+
+
+def test_a_question_that_doubles_itself_is_refused_quickly():
+    chain = "".join(f", a{i} AS (SELECT x || x AS x FROM a{i - 1})" for i in range(1, 25))
+    start = time.monotonic()
+    for sql in (f"WITH a0 AS (SELECT segment AS x FROM customers){chain} SELECT x FROM a24", "SELECT " + "+".join(["1"] * 5000)):
+        assert run(ANALYST, sql)["error"]["code"] == "TOO_COMPLEX"
+    assert time.monotonic() - start < 5
+
+
+def test_the_audit_trail_keeps_no_names_people_make_up():
+    run(SUPPORT, "WITH gill AS (SELECT city AS \"Sukhwinder 9999981099\", mob_no AS ofspg FROM customers) SELECT * FROM gill")
+    kept = str(client.get("/api/audit?limit=1", headers=ADMIN).json()[0]).lower()
+    assert "mob_no" in kept and not any(w in kept for w in ("gill", "sukhwinder", "ofspg"))
