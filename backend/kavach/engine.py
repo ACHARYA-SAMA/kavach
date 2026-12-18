@@ -6,12 +6,12 @@ import math
 import time
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any
+from typing import Any, Callable
 
 from . import connectors, purposes, settings
 from .detectors import COMMON_NAMES, FREE_TEXT, PII_HIGH, PII_MEDIUM, PSEUDO, TAGS, doubt, label_of, name_words, said
 from .exitcheck import ExitCheck
-from .lineage import Analysis, Output, QueryRejected, analyze
+from .lineage import Analysis, Output, QueryRejected, analyze, computed
 from .masking import CLEAR, REDACT, SCRUB, STRICTNESS, Masker
 from .risk import Reidentification
 from . import scope as scoping
@@ -47,6 +47,7 @@ class ColumnPlan:
     reason: str
     aggregate: bool = False
     coarsen: bool = False
+    blank: bool = False      # never computed: shown as redacted whatever came back, empty included
     steps: list[str] = field(default_factory=list)
 
 
@@ -136,7 +137,7 @@ class MaskingEngine:
                 continue
             ident = f"{use.table}.{use.column}"
             label = said(entry["detector"] if entry else None)
-            if use.clause == "group" and not use.bare and tag in (PII_HIGH, PII_MEDIUM):
+            if use.clause == "group" and not use.bare and (tag in (PII_HIGH, PII_MEDIUM) or tag == PSEUDO and role == "Analyst"):
                 g.blocked = True
                 g.flags.append({"level": "block", "code": "SEARCH_ORACLE",
                                 "message": f"Grouping by a piece of {ident} would sort people by parts of their {label}."})
@@ -191,13 +192,25 @@ class MaskingEngine:
         return self._names[key]
 
     # ------------------------------------------------------------ planning
+    @staticmethod
+    def hides(role: str, catalog: dict, policy: dict, purpose: purposes.Purpose) -> Callable[[str, str], bool]:
+        """Which columns hold something about a person that this role isn't shown in full. Money and quasi-identifiers
+        are left out: everyone may filter on those, so computing with them gives nothing more away."""
+        def hidden(table: str, column: str) -> bool:
+            tag = effective_tag(catalog.get((table.lower(), column.lower())), role)
+            return role != "Admin" and tag in IDENTIFYING | {FREE_TEXT} and (
+                policy.get(tag, {}).get(role, REDACT) != CLEAR or tag not in purpose.needs)
+        return hidden
+
     def plan(self, analysis: Analysis, role: str, catalog: dict, policy: dict, guard: Guard,
              names: list[str], purpose: purposes.Purpose) -> list[ColumnPlan]:
         plans = []
+        hides = self.hides(role, catalog, policy, purpose)
         for out, name in zip(analysis.outputs, names):
             if out.sources is None:
                 strat = CLEAR if role == "Admin" else REDACT
-                plans.append(ColumnPlan(name, strat, None, [], True, [], "lineage not provable: fail closed"))
+                plans.append(ColumnPlan(name, strat, None, [], True, [], "lineage not provable: fail closed",
+                                        blank=role != "Admin"))
                 continue
             chosen, kinds, tags, srcs, reasons = CLEAR, set(), set(), [], []
             derived = not (len(out.sources) == 1 and out.sources[0].direct and out.sources[0].agg is None)
@@ -235,7 +248,7 @@ class MaskingEngine:
             kind = next(iter(kinds)) if len(kinds) == 1 else None
             plans.append(ColumnPlan(name, chosen, kind, sorted(tags), derived, srcs,
                                     "; ".join(dict.fromkeys(reasons)), out.aggregate,
-                                    coarsen and chosen == CLEAR, out.steps))
+                                    coarsen and chosen == CLEAR, computed(out.sources, hides), out.steps))
         return plans
 
     def mask_rows(self, rows: list[tuple], plans: list[ColumnPlan], role: str, policy: dict,
@@ -249,6 +262,8 @@ class MaskingEngine:
                     new.append(_coarsen(v))
                     masked += 1
                     continue
+                if p.blank:
+                    v = "hidden"      # the same for every row: an empty cell would answer a yes-or-no question
                 if p.strategy == CLEAR or v is None:
                     new.append(_jsonable(v))
                     continue
@@ -322,16 +337,17 @@ class MaskingEngine:
                 purpose, purposes.PURPOSES["oversight"]).roles else None) for r in roles}
         except ValueError as e:
             return stopped("REJECTED", "PURPOSE", str(e), at="check")
-        catalog = self.store.catalog_index(backend_key)
+        catalog, policy = self.store.catalog_index(backend_key), self.store.policy()
+        # Compare runs once for an Admin, who sees every value anyway
+        hides = self.hides(role, catalog, policy, chosen[role]) if roles == [role] and role != "Admin" else None
         try:
-            analysis = analyze(sql, backend.dialect, backend.schema(), _person_keys(catalog))
+            analysis = analyze(sql, backend.dialect, backend.schema(), _person_keys(catalog), hides)
         except QueryRejected as e:
             return stopped("REJECTED", e.code, e.message,
                            at="trace" if e.code == "LINEAGE_ERROR" else "parse" if e.code == "PARSE_ERROR" else "check")
         pipeline += [{"step": "parse", "ms": analysis.parse_ms}, {"step": "trace", "ms": analysis.trace_ms}]
 
         t1 = time.perf_counter()
-        policy = self.store.policy()
         guards = {r: self.guard(analysis, r, catalog) for r in roles}
         pipeline.insert(1, {"step": "check", "ms": ms(t1)})
         if all(g.blocked for g in guards.values()):

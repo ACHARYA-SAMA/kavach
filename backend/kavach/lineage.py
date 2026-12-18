@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import re
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 
 import sqlglot
@@ -23,6 +23,7 @@ _FORBIDDEN_NODES = tuple(getattr(exp, n) for n in (
     "LoadData", "Analyze", "Kill") if hasattr(exp, n))
 _FORBIDDEN_FUNCS = {
     "load_extension", "readfile", "writefile", "edit", "fts3_tokenizer", "pg_read_file", "pg_read_binary_file",
+    "pg_sleep_for", "pg_sleep_until",
     "pg_ls_dir", "pg_stat_file", "lo_import", "lo_export", "lo_get", "dblink", "dblink_exec", "pg_sleep",
     "sleep", "benchmark", "load_file", "set_config", "pg_terminate_backend", "pg_cancel_backend",
     "pg_reload_conf", "query_to_xml", "database_to_xml", "pg_logdir_ls", "sys_exec", "sys_eval",
@@ -431,6 +432,34 @@ def _column_uses(root: Scope, columns: dict[str, set[str]]) -> list[Use]:
     return uses
 
 
+def computed(sources: list[Source] | None, hides: Callable[[str, str], bool]) -> bool:
+    """A value worked out from a hidden column, or from something that can't be traced. COUNT of a plain column isn't."""
+    return sources is None or any(s.agg != "count" and not (s.direct and s.agg is None) and hides(s.table, s.column)
+                                  for s in sources)
+
+
+def _blank(ran: exp.Expression, analysed: exp.Expression, root: Scope, hides: Callable[[str, str], bool],
+           dialect: str) -> exp.Expression:
+    """The same query with every such value, at every level, replaced by NULL before the database sees it. Masking it
+    afterwards is too late: whether it came back empty, failed or took long already answers a question about the column
+    (CASE WHEN pan_no LIKE 'O%' THEN 1 END)."""
+    ran = ran.copy()
+    scopes = {id(s.expression): s for s in root.traverse()}
+    mine, theirs = list(ran.find_all(exp.Select)), list(analysed.find_all(exp.Select))
+    if len(mine) != len(theirs) or any(len(a.expressions) != len(b.expressions) or id(b) not in scopes
+                                       for a, b in zip(mine, theirs)):
+        raise QueryRejected("LINEAGE_ERROR", "Could not match every part of the query to its columns. Try writing it more simply.")
+    todo = [(p, _lineage_at(scopes[id(b)], i, None, True, Ctx())) for a, b in zip(mine, theirs)
+            for i, p in enumerate(a.expressions)]
+    for p, sources in todo:
+        if computed(sources, hides):
+            totals = any(not isinstance(f.parent, exp.Window) and f.parent_select is p.parent_select
+                         for f in p.find_all(exp.AggFunc))      # still one row, where a total made it one row
+            p.replace(exp.alias_(exp.Max(this=exp.Null()) if totals else exp.Null(),
+                                 p.alias or p.sql(dialect=dialect)[:60], quoted=True))
+    return ran
+
+
 def _check_query(original: exp.Select, schema: dict[str, list[tuple[str, str]]], person_keys: dict[str, str],
                  ) -> tuple[list[exp.Expression], list[list[int]], exp.Expression | None]:
     """For every plain SUM/AVG column: who contributes to it, and how much does the largest contributor hold?
@@ -497,8 +526,10 @@ def _check_query(original: exp.Select, schema: dict[str, list[tuple[str, str]]],
 
 
 def analyze(sql: str, dialect: str, schema: dict[str, list[tuple[str, str]]],
-            person_keys: dict[str, str] | None = None) -> Analysis:
-    """person_keys maps a table to the column that says whose row it is (customer, else account)."""
+            person_keys: dict[str, str] | None = None,
+            hides: Callable[[str, str], bool] | None = None) -> Analysis:
+    """person_keys maps a table to the column that says whose row it is (customer, else account). hides says which
+    columns this person may not see: nothing computed from them is sent to the database."""
     d = SQLGLOT_DIALECT[dialect]
     text = sql.strip().rstrip(";").strip()
     if not text:
@@ -525,7 +556,7 @@ def analyze(sql: str, dialect: str, schema: dict[str, list[tuple[str, str]]],
         if not isinstance(t.this, exp.Identifier):
             raise QueryRejected("UNKNOWN_TABLE", "Table functions are not allowed: query the bank tables directly.")
         name = t.name if dialect == "postgres" and t.this and t.this.quoted else t.name.lower()
-        if name.lower() in ctes:
+        if name.lower() in ctes and not t.args.get("db"):
             continue
         if t.args.get("db") or t.args.get("catalog"):
             db = t.args["db"].name.lower() if t.args.get("db") else ""
@@ -567,6 +598,8 @@ def analyze(sql: str, dialect: str, schema: dict[str, list[tuple[str, str]]],
                   for sel in original.find_all(exp.Select) for p in sel.expressions)
     # with a *, databases and the analysis may order columns differently: run the expanded query that was analysed
     ran = analysed if starred else original
+    if hides:
+        ran = _blank(ran, analysed, root, hides, d)
     if simple_root and any(o.aggregate for o in outputs):
         # same query plus hidden columns: what each group is, how many rows, how many people in each table it reads
         counts = [exp.Count(this=exp.Star())]

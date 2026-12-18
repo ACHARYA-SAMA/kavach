@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import sqlite3
 import threading
 import time
@@ -54,7 +55,10 @@ _ADDED = {"audit": ("purpose TEXT", "scrubbed INTEGER DEFAULT 0"),
 class Store:
     def __init__(self, path: str | None = None):
         settings.STATE_DIR.mkdir(parents=True, exist_ok=True)
-        self._db = sqlite3.connect(path or str(settings.STATE_DIR / "kavach_state.db"), check_same_thread=False)
+        path = path or str(settings.STATE_DIR / "kavach_state.db")
+        self._db = sqlite3.connect(path, check_same_thread=False)
+        if os.path.exists(path):
+            os.chmod(path, 0o600)      # password hashes and the audit trail: not for other accounts on this machine
         self._db.row_factory = sqlite3.Row
         self._lock = threading.Lock()
         with self._lock:
