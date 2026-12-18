@@ -12,6 +12,8 @@ Judged on: an automated PII scanner, a masking engine on at least two databases,
 ## Status (18 December 2026)
 
 Done and checked on the Windows laptop:
+- AWS: live at http://3.108.119.191 (EC2 t3.micro, ap-south-1, Elastic IP, SQLite only, plain HTTP). Image in ECR
+  `kavach:latest`, built for linux/amd64; the server pulls it on boot. Python versions pinned in `backend/constraints.txt`.
 - Engine, API, CLI: 268 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
 - Docker image builds (388 MB, non-root) and the full compose stack runs; parity holds inside it.
 - Console redesigned as "the Masking Machine" (the owner rejected a graph-paper, handwriting version as AI slop); before and
@@ -19,7 +21,7 @@ Done and checked on the Windows laptop:
 - Postman collection (24 requests, 42 checks), load test, accessibility audit script, CI workflow (never run on GitHub yet).
 
 Not done:
-- **AWS deploy.** Needs the AWS CLI, then `aws login --region ap-south-1` by the owner, and their yes to a cost estimate.
+- HTTPS, and PostgreSQL/MySQL in the cloud (both deliberately skipped).
 - **Independent red-team pass on the final engine.** Three earlier reviews are fixed and tested; the last one could not run.
 
 ## Commands
