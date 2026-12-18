@@ -27,6 +27,8 @@ from .store import COMPARED, ROLES, Store
 log = logging.getLogger("kavach")
 store = Store()
 engine = MaskingEngine(store, Masker(settings.SECRET))
+
+
 @asynccontextmanager
 async def _lifespan(_app: FastAPI):
     threading.Thread(target=_warm_up, name="kavach-warm-up", daemon=True).start()
@@ -42,6 +44,8 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http
 CSP = ("default-src 'self'; script-src 'self' 'unsafe-hashes' 'sha256-Ul1RMxNBbPGH9E+ofhdT7m0RVSwiCXU33cMrTtNPpo8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; "
        "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
 
+MAX_BODY = 200_000      # the longest question allowed is 20,000 characters
+
 
 @app.middleware("http")
 async def no_tokens_in_addresses(request: Request, call_next):
@@ -50,10 +54,14 @@ async def no_tokens_in_addresses(request: Request, call_next):
     if request.url.path.startswith("/api/") and "token" in request.query_params:
         return JSONResponse({"detail": "Send the session token in the Authorization header, never in the address."},
                             status_code=400)
+    if "transfer-encoding" in request.headers or int(request.headers.get("content-length") or 0) > MAX_BODY:
+        # refused before a byte is read, signed in or not; every client of this API says how long its body is
+        return JSONResponse({"detail": "That request is too large."}, status_code=413)
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"      # no other site may put the approve button under its own page
     response.headers["Referrer-Policy"] = "no-referrer"
+    response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
     if request.url.path.startswith("/api/"):
         response.headers.setdefault("Cache-Control", "no-store")
     if request.url.path not in ("/docs", "/redoc"):      # those two load their viewer from a CDN
@@ -83,10 +91,13 @@ def _warm_up() -> None:
 
 
 # ---------------------------------------------------------------- auth helpers
-def current_user(authorization: str | None = Header(default=None)) -> dict[str, Any]:
-    token = authorization.split(" ", 1)[1] if authorization and authorization.lower().startswith("bearer ") else None
+def _token(authorization: str | None = Header(default=None)) -> str | None:
+    return authorization.split(" ", 1)[1] if authorization and authorization.lower().startswith("bearer ") else None
+
+
+def current_user(token: str | None = Depends(_token)) -> dict[str, Any]:
     user = auth.verify(token)
-    if not user or user["via"].startswith("pw-") and not store.password_live(user["username"], int(user["via"][3:])):
+    if not user or store.session_ended(auth.fingerprint(token)) or user["via"].startswith("pw-") and not store.password_live(user["username"], int(user["via"][3:])):
         # a temporary password that ran out, was taken back or was replaced ends its sessions at once
         raise HTTPException(401, "Sign in first.")
     return user
@@ -96,6 +107,11 @@ def admin_user(user: dict = Depends(current_user)) -> dict[str, Any]:
     if user["role"] != "Admin":
         raise HTTPException(403, "Only Admins can do this.")
     return user
+
+
+def _note(user: dict, outcome: str, event: str, backend: str = "-") -> None:
+    """What an Admin changes goes into the audit trail too: fixed wording and names from the staff file and catalog."""
+    store.log(username=user["username"], role=user["role"], backend=backend, event=event, outcome=outcome, mode="admin")
 
 
 def _backend(key: str) -> connectors.Backend:
@@ -188,6 +204,13 @@ def _signed_in(user: dict, where: str, how: str, event: str, until: float | None
     return {"token": auth.issue(user["username"], how, until), "user": user}
 
 
+def _failed(user: dict | None, where: str) -> None:
+    auth.missed(user["username"] if user else "?", where)
+    if user:      # at most a hundred in five minutes, then the counter refuses first
+        store.log(username=user["username"], role=user["role"], backend="-", event="a sign-in with this username failed",
+                  outcome="SIGNIN_FAILED", mode="sign-in")
+
+
 def _approved_by(code: str | None) -> str | None:
     """The Admin whose 'Kavach approvals' entry shows this code right now. Each code approves one sign-in. The Admin's
     sign-in code never approves anything: it is never read out to anyone."""
@@ -206,19 +229,20 @@ def login(body: LoginIn, where: str = Depends(_address)) -> dict[str, Any]:
     made for them, and the code on that Admin's 'Kavach approvals' entry now, so every such sign-in is approved as it
     happens.
     A username alone never signs anyone in."""
-    name, user = body.username, auth.users().get(body.username)
+    user = auth.users().get(body.username)
+    name = body.username if user else "?"      # made-up names share one counter: they can't buy more tries, or more work
     if auth.locked(name, where):
         raise HTTPException(429, "Too many wrong tries for this username. Wait five minutes and try again.")
     if body.password is not None:
         row = store.password(name) if user and user["role"] != "Admin" else None
         digest = auth.password_digest(body.password, row["salt"] if row else b"nobody")      # same time either way
         if not row or not hmac.compare_digest(digest, row["digest"]):
-            auth.missed(name, where)
+            _failed(user, where)
             raise HTTPException(401, "That username and temporary password don't match, or the password has run out. "
                                      "Ask the Admin for a new one.")
         approver = _approved_by(body.approval)
         if not approver:
-            auth.missed(name, where)
+            _failed(user, where)
             raise HTTPException(401, "The approval code didn't work. Ask the Admin for the six digits showing on their "
                                      "'Kavach approvals' entry right now.")
         return _signed_in(user, where, f"pw-{row['gen']}", f"signed in with a temporary password, approved by {approver}",
@@ -228,7 +252,7 @@ def login(body: LoginIn, where: str = Depends(_address)) -> dict[str, Any]:
         secret = auth.unseal(row["secret"]) if row and row["via"] == "invite" else None
         step = auth.matching_step(secret, body.code) if secret else None
         if step is None:
-            auth.missed(name, where)
+            _failed(user, where)
             raise HTTPException(401, "That username and code don't match. Codes change every 30 seconds: use the one "
                                      "showing now.")
         if not store.totp_step(name, step):
@@ -241,11 +265,12 @@ def login(body: LoginIn, where: str = Depends(_address)) -> dict[str, Any]:
 def _setup_allowed(body: SetupIn, where: str, use: bool = False) -> dict[str, str]:
     """Only Admins use an authenticator, and setting one up needs a one-time code from `kavach enroll`."""
     user = auth.users().get(body.username)
-    if auth.locked(body.username, where):
+    name = body.username if user else "?"
+    if auth.locked(name, where):
         raise HTTPException(429, "Too many wrong tries. Wait five minutes and try again.")
     if not (user and user["role"] == "Admin" and body.setup_code
             and store.setup_code_ok(auth.setup_digest(body.setup_code), body.username, use)):
-        auth.missed(body.username, where)
+        auth.missed(name, where)
         raise HTTPException(403, "That setup code isn't valid for this username. Setup codes work once, for "
                                  f"{auth.SETUP_MINUTES} minutes: make a new one with kavach enroll <username>.")
     return user
@@ -290,6 +315,7 @@ def approvals_qr(user: dict = Depends(admin_user)) -> dict[str, Any]:
         raise HTTPException(409, "Set up your authenticator first.")
     link = auth.link(user["username"], auth.approval_secret(secret), f"{auth.ISSUER} approvals")
     qr = segno.make(link, error="m", micro=False)
+    _note(user, "APPROVALS_SHOWN", "showed the QR code of their approvals entry")
     return {"username": user["username"], "link": link,
             "qr": ["".join("1" if c & 1 else "0" for c in row) for row in qr.matrix]}
 
@@ -323,6 +349,14 @@ def take_back_password(username: str, user: dict = Depends(admin_user)) -> dict[
         raise HTTPException(404, "That person has no temporary password.")
     store.log(username=user["username"], role=user["role"], backend="-", outcome="PASSWORD_TAKEN", mode="sign-in",
               event=f"took back the temporary password of {username}; their sessions ended")
+    return {"ok": True}
+
+
+@app.post("/api/logout")
+def logout(token: str = Depends(_token), user: dict = Depends(current_user)) -> dict[str, Any]:
+    """Ends this session on the server, so a copy of it is worth nothing."""
+    store.end_session(auth.fingerprint(token), time.time() + settings.TOKEN_TTL_S)
+    store.log(username=user["username"], role=user["role"], backend="-", event="signed out", outcome="SIGNED_OUT", mode="sign-in")
     return {"ok": True}
 
 
@@ -380,16 +414,18 @@ def catalog(backend: str = "sqlite", user: dict = Depends(current_user)) -> list
 
 
 @app.patch("/api/catalog/{backend}/{table}/{column}")
-def override(backend: str, table: str, column: str, body: OverrideIn, _: dict = Depends(admin_user)) -> dict:
+def override(backend: str, table: str, column: str, body: OverrideIn, user: dict = Depends(admin_user)) -> dict:
     try:
         store.override(backend, table, column, body.tag, body.detector)
     except (KeyError, ValueError) as e:
         raise HTTPException(400, str(e)) from e
+    entry = store.catalog_index(backend)[(table.lower(), column.lower())]
+    _note(user, "TAG_CHANGED", f"tagged {entry['table']}.{entry['column']} {body.tag or 'as not personal'}", backend)
     return {"ok": True}
 
 
 @app.get("/api/scan/stream")
-def scan_stream(backend: str = "sqlite", _: dict = Depends(admin_user)) -> StreamingResponse:
+def scan_stream(backend: str = "sqlite", user: dict = Depends(admin_user)) -> StreamingResponse:
     """Server-sent events, read with fetch() so the badge travels in the Authorization header."""
     b = _backend(backend)
     lock = _scan_locks.setdefault(backend, threading.Lock())
@@ -398,6 +434,7 @@ def scan_stream(backend: str = "sqlite", _: dict = Depends(admin_user)) -> Strea
         if not lock.acquire(blocking=False):
             yield "data: " + json.dumps({"type": "busy"}) + "\n\n"
             return
+        _note(user, "SCANNED", "scanned every column again", backend)
         try:
             for ev in scanner.scan(b):
                 if ev["type"] == "column":
@@ -418,11 +455,13 @@ def get_policy(_: dict = Depends(current_user)) -> dict[str, Any]:
 
 
 @app.put("/api/policy")
-def put_policy(body: PolicyIn, _: dict = Depends(admin_user)) -> dict[str, Any]:
+def put_policy(body: PolicyIn, user: dict = Depends(admin_user)) -> dict[str, Any]:
+    was = store.policy().get(body.tag, {}).get(body.role)
     try:
         store.set_policy(body.tag, body.role, body.strategy)
     except ValueError as e:
         raise HTTPException(400, str(e)) from e
+    _note(user, "RULE_CHANGED", f"changed {body.tag} for {body.role} from {was} to {body.strategy}")
     return {"policy": store.policy()}
 
 
@@ -452,8 +491,9 @@ def policy_preview(_: dict = Depends(current_user)) -> dict[str, Any]:
 
 
 @app.post("/api/policy/reset")
-def reset_policy(_: dict = Depends(admin_user)) -> dict[str, Any]:
+def reset_policy(user: dict = Depends(admin_user)) -> dict[str, Any]:
     store.reset_policy()
+    _note(user, "RULE_CHANGED", "put every rule back to the default")
     return {"policy": store.policy()}
 
 
@@ -518,6 +558,7 @@ def add_assignment(body: AssignIn, user: dict = Depends(admin_user)) -> dict[str
     if len(found) != 1:
         raise HTTPException(404, "No customer has that ID." if body.customer_id else "No case has that ID.")
     id = store.assign(body.username, body.customer_id, body.ticket_id, user["username"])
+    _note(user, "ASSIGNED", f"gave {who['username']} one {'customer' if body.customer_id else 'case'}")
     return next(a for a in store.assignments() if a["id"] == id)
 
 
@@ -536,13 +577,15 @@ def assign_open_cases(body: StaffIn, user: dict = Depends(admin_user)) -> dict[s
     new = [c for c in cases if c not in have]
     for c in new:
         store.assign(who["username"], None, c, user["username"])
+    _note(user, "ASSIGNED", f"gave {who['username']} {len(new)} open cases")
     return {"assigned": len(new), "open_cases": len(cases)}
 
 
 @app.delete("/api/assignments/{id}")
-def remove_assignment(id: int, _: dict = Depends(admin_user)) -> dict[str, Any]:
+def remove_assignment(id: int, user: dict = Depends(admin_user)) -> dict[str, Any]:
     if not store.unassign(id):
         raise HTTPException(404, "No such assignment.")
+    _note(user, "UNASSIGNED", "took an assignment back")
     return {"ok": True}
 
 
@@ -604,7 +647,7 @@ def compliance_report(backend: str = "sqlite", user: dict = Depends(admin_user))
 
 @app.get("/api/audit")
 def audit(limit: int = 200, user: dict = Depends(current_user)) -> list[dict[str, Any]]:
-    return store.audit(min(limit, 1000), None if user["role"] == "Admin" else user["username"])
+    return store.audit(max(1, min(limit, 1000)), None if user["role"] == "Admin" else user["username"])
 
 
 @app.get("/api/integrity")

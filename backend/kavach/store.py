@@ -9,7 +9,7 @@ import time
 from typing import Any
 
 from . import purposes, settings, trail
-from .detectors import FINANCIAL, FREE_TEXT, PII_HIGH, PII_MEDIUM, PSEUDO, QUASI, TAGS
+from .detectors import DETECTORS, FINANCIAL, FREE_TEXT, PII_HIGH, PII_MEDIUM, PSEUDO, QUASI, SEMANTIC, TAGS
 from .masking import CLEAR, GENERALIZE, HASH, PARTIAL, REDACT, SCRUB, STRATEGIES
 
 ROLES = ["Admin", "Support", "Analyst", "Teller", "Manager"]
@@ -44,6 +44,7 @@ CREATE TABLE IF NOT EXISTS totp (
 CREATE TABLE IF NOT EXISTS passwords (
   username TEXT PRIMARY KEY, digest BLOB, salt BLOB, gen INTEGER, expires_at REAL, issued_by TEXT, issued_at REAL);
 CREATE TABLE IF NOT EXISTS setup_codes (digest TEXT PRIMARY KEY, username TEXT, expires_at REAL, issued_by TEXT);
+CREATE TABLE IF NOT EXISTS signed_out (digest TEXT PRIMARY KEY, expires_at REAL);
 CREATE TABLE IF NOT EXISTS assignments (
   id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, customer_id TEXT, ticket_id TEXT, assigned_by TEXT,
   assigned_at REAL);
@@ -117,8 +118,8 @@ class Store:
             self._db.commit()
 
     def override(self, backend: str, table: str, column: str, tag: str, detector: str | None) -> None:
-        if tag and tag not in TAGS:
-            raise ValueError("unknown tag")
+        if tag and tag not in TAGS or detector and detector not in {*DETECTORS, *SEMANTIC}:
+            raise ValueError("unknown tag or detector")
         with self._lock:
             cur = self._db.execute(
                 "UPDATE catalog SET tag=?, detector=COALESCE(?, detector), status=?, overridden=1 "
@@ -346,6 +347,17 @@ class Store:
                 self._db.execute("DELETE FROM setup_codes WHERE digest=?", (digest,))
                 self._db.commit()
             return ok
+
+    # ------------------------------------------------------------ sessions ended early
+    def end_session(self, digest: str, expires_at: float) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM signed_out WHERE expires_at<?", (time.time(),))
+            self._db.execute("INSERT OR IGNORE INTO signed_out VALUES (?,?)", (digest, expires_at))
+            self._db.commit()
+
+    def session_ended(self, digest: str) -> bool:
+        with self._lock:
+            return self._db.execute("SELECT 1 FROM signed_out WHERE digest=?", (digest,)).fetchone() is not None
 
     # ------------------------------------------------------------ customer assignments
     def assign(self, username: str, customer_id: str | None, ticket_id: str | None, by: str) -> int:

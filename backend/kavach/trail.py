@@ -47,8 +47,8 @@ _LITERALS = (exp.Literal, exp.HexString, exp.BitString, exp.ByteString, exp.Nati
 
 
 def statement(sql: str | None, dialect: str) -> str:
-    """The query with every value replaced by ?, names the user made up by alias, and comments dropped. If it doesn't parse cleanly into exactly one
-    statement, a fixed note instead: never the raw text."""
+    """The query with every value replaced by ?, names the user made up by a1, a2, and comments dropped. If it doesn't
+    parse cleanly into exactly one statement, a fixed note instead: never the raw text."""
     if not sql:
         return WITHHELD
     try:
@@ -60,9 +60,10 @@ def statement(sql: str | None, dialect: str) -> str:
             if not isinstance(node.parent, (exp.Limit, exp.Offset)):   # a row count is not data
                 node.replace(exp.var("?"))
         bank = {n.lower() for t, cols in connectors.get(dialect).schema().items() for n in (t, *(c for c, _ in cols))}
-        for node in tree.find_all(exp.Identifier):
-            if node.name.lower() not in bank:
-                node.replace(exp.to_identifier("alias"))
+        made_up: dict[str, str] = {}
+        for node in list(tree.find_all(exp.Identifier)):
+            if (name := node.name.lower()) not in bank:
+                node.replace(exp.to_identifier(made_up.setdefault(name, f"a{len(made_up) + 1}")))
         for node in tree.find_all(exp.Anonymous):
             node.set("this", "unknown_function")
         return tree.sql(dialect=dialect, comments=False)

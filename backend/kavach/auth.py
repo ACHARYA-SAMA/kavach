@@ -69,6 +69,11 @@ def verify(token: str | None) -> dict[str, Any] | None:
     return {**user, "via": how} if user else None
 
 
+def fingerprint(token: str) -> str:
+    """What is kept of a session that was signed out: enough to refuse it, not enough to use it."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 # ---------------------------------------------------------------- one-time codes (RFC 6238)
 def code_at(secret: str, step: int) -> str:
     mac = hmac.new(base64.b32decode(secret), struct.pack(">Q", step), hashlib.sha1).digest()

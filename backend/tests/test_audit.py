@@ -1,15 +1,18 @@
 """Findings of the 19 December audit, each pinned by what the role is shown or what the server does."""
 import os
+import re
 import sqlite3
 import subprocess
 import sys
 import threading
+import time
 from collections import deque
 
 import pytest
 from test_kavach import ADMIN, ANALYST, SUPPORT, client, run, view
 
 from kavach import api, auth, connectors, detectors, parity, views
+from kavach.detectors import TAGS
 from kavach.engine import _person_keys
 from kavach.lineage import analyze
 
@@ -171,3 +174,94 @@ def test_a_pan_typed_in_lower_case_is_still_a_pan():
     assert any(e.kind == "PAN" for e in detectors.find_entities("pan abcpe1234f daal diya"))
     shown = view(ask(SUPPORT, "SELECT ticket_text FROM support_tickets WHERE ticket_text LIKE '%pan %' LIMIT 50", "support_call"))
     assert shown["rows"]
+
+
+# ---------------------------------------------------------------- hidden columns matched with visible ones
+@pytest.mark.parametrize("backend", LIVE)
+@pytest.mark.parametrize("sql", [
+    "SELECT d.customer_since FROM customers c JOIN customers d ON d.customer_since = c.dob_dt",
+    "SELECT opened_on FROM branches WHERE opened_on IN (SELECT dob_dt FROM customers)",
+    "SELECT b.opened_on FROM branches b WHERE EXISTS (SELECT 1 FROM customers c WHERE c.dob_dt = b.opened_on)",
+    "SELECT b.opened_on FROM branches b JOIN (SELECT dob_dt AS x FROM customers) s ON s.x = b.opened_on",
+    "SELECT who, COUNT(*) OVER (PARTITION BY d) FROM (SELECT branch_code AS who, opened_on AS d FROM branches "
+    "UNION ALL SELECT segment, dob_dt FROM customers) s",
+    "SELECT COUNT(*) FROM (SELECT opened_on AS d FROM branches UNION SELECT dob_dt FROM customers) s"])
+@pytest.mark.parametrize("h", [SUPPORT, ANALYST])
+def test_a_hidden_date_cannot_be_matched_with_a_visible_one(h, sql, backend):
+    assert run(h, sql, backend)["error"]["code"] == "INFERENCE_GUARD"
+
+
+@pytest.mark.parametrize("h", [SUPPORT, ANALYST])
+def test_ordinary_links_between_tables_still_work(h):
+    for sql in ("SELECT c.segment, t.channel FROM customers c JOIN accounts a ON a.customer_id = c.customer_id "
+                "JOIN transactions t ON t.account_no = a.account_no",
+                "SELECT k.kyc_status FROM kyc_records k JOIN loan_applications l ON l.col_7 = k.pan_no",
+                "SELECT b.region FROM accounts a JOIN branches b ON b.branch_code = a.branch_code"):
+        assert run(h, sql)["ok"], sql
+
+
+@pytest.mark.parametrize("text", ["DpB 15-08-2005 for ref", "tried dobbb 12-06-1977 format", "DB 11 Jul 1942 for ref"])
+def test_a_birth_date_is_hidden_when_dob_is_mistyped(text):
+    assert re.search(r"\d\d(?:\d\d)?", text).group() not in api.engine.masker.scrub(text, dict.fromkeys(TAGS, "REDACT"))[0]
+
+
+def test_recent_dates_in_notes_stay_readable():
+    text = "Card blocked on 12-03-2026, refund by 01 Apr 2026"
+    assert api.engine.masker.scrub(text, dict.fromkeys(TAGS, "REDACT"))[0] == text
+
+
+# ---------------------------------------------------------------- sessions, limits and what the Admin changes
+def last(outcome: str) -> dict:
+    return next(e for e in client.get("/api/audit", headers=ADMIN).json() if e["outcome"] == outcome)
+
+
+def test_signing_out_ends_the_session_on_the_server():
+    me = {"Authorization": "Bearer " + auth.issue("admin_anita", "totp", time.time() + 999)}
+    assert client.get("/api/me", headers=me).status_code == 200
+    assert client.post("/api/logout", headers=me).status_code == 200
+    assert client.get("/api/me", headers=me).status_code == 401
+    assert client.get("/api/me", headers=ADMIN).status_code == 200      # other sessions carry on
+
+
+def test_what_an_admin_changes_is_in_the_audit_trail():
+    body = {"tag": "PII_MEDIUM", "role": "Analyst", "strategy": "CLEAR"}
+    assert client.put("/api/policy", headers=ADMIN, json=body).status_code == 200
+    assert last("RULE_CHANGED")["sql"] == "changed PII_MEDIUM for Analyst from REDACT to CLEAR"
+    client.post("/api/policy/reset", headers=ADMIN)
+    assert last("RULE_CHANGED")["sql"] == "put every rule back to the default"
+    before = next(c for c in client.get("/api/catalog", headers=ADMIN).json() if c["column"] == "city")
+    client.patch("/api/catalog/sqlite/customers/CITY", headers=ADMIN, json={"tag": "PII_MEDIUM"})
+    assert last("TAG_CHANGED")["sql"] == "tagged customers.city PII_MEDIUM"
+    r = client.patch("/api/catalog/sqlite/customers/city", headers=ADMIN, json={"tag": "", "detector": "Sukhwinder Gill"})
+    assert r.status_code == 400
+    api.store.start_over()
+    api._ensure_scanned("sqlite")
+    assert before["tag"] == next(c for c in client.get("/api/catalog", headers=ADMIN).json() if c["column"] == "city")["tag"]
+
+
+def test_failed_sign_ins_are_recorded_and_made_up_names_share_one_counter(monkeypatch):
+    monkeypatch.setattr(auth, "_misses", type(auth._misses)(auth.deque))
+    assert client.post("/api/login", json={"username": "support_ravi", "password": "x", "approval": "1"}).status_code == 401
+    assert last("SIGNIN_FAILED")["username"] == "support_ravi"
+    codes = [client.post("/api/login", json={"username": f"nobody{i}", "password": "x"}).status_code for i in range(7)]
+    assert codes == [401] * 5 + [429] * 2 and len(auth._misses) == 2
+    assert "nobody" not in client.get("/api/audit", headers=ADMIN).text
+
+
+def test_huge_requests_are_refused_before_they_are_read():
+    assert client.post("/api/login", content=b"x" * 300_000, headers={"Content-Type": "application/json"}).status_code == 413
+    assert client.post("/api/login", content=iter([b"{}"])).status_code == 413
+
+
+def test_a_limit_below_one_does_not_lift_the_cap():
+    assert len(client.get("/api/audit?limit=-1", headers=ADMIN).json()) == 1
+
+
+def test_a_break_glass_reason_does_not_keep_the_record_key():
+    key = view(run(SUPPORT, "SELECT kyc_id FROM kyc_records WHERE pan_no IS NOT NULL"))["rows"][0][0]
+    g = client.post("/api/breakglass", headers=SUPPORT, json={
+        "table": "kyc_records", "column": "pan_no", "key_column": "kyc_id", "key_value": key,
+        "reason": f"Customer at the counter, record {key.lower()}, needs it corrected"}).json()
+    assert "[record]" in g["reason"] and key.lower() not in g["reason"].lower()
+    done = client.post(f"/api/breakglass/{g['id']}/decision", headers=ADMIN, json={"approve": False, "note": f"not for {key}"}).json()
+    assert done["note"] == "not for [record]"

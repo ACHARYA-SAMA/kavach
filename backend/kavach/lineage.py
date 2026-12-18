@@ -92,11 +92,12 @@ class Ctx:
 class Use:
     table: str
     column: str
-    clause: str          # 'filter' | 'group' | 'order'
+    clause: str          # 'filter' | 'group' | 'order' | 'link' (matched with another plain column)
     op: str
     bare: bool = True    # the column itself is the operand (not wrapped in a function)
     patterns: tuple[str, ...] = ()   # whole column searched for text spelled out here: no digits, no @
     typed: int = 0       # how many whole values, spelled out here as text, the column is compared with
+    other: tuple[str, str] = ("", "")      # the column a link matches it with
 
 
 @dataclass
@@ -310,26 +311,37 @@ def _plain(sources: list[Source] | None) -> bool:
     return bool(sources) and all(s.direct for s in sources)
 
 
-def _is_join(cond: exp.Expression, scope: Scope) -> bool:
+def _links(*sides: list[Source]) -> Iterator[Use]:
+    """Two columns matched with each other. If one is shown in clear, it gives away the other wherever they meet."""
+    for i, side in enumerate(sides):
+        for s in side:
+            for o in (o for j, rest in enumerate(sides) if j != i for o in rest):
+                if (s.table, s.column) != (o.table, o.column):
+                    yield Use(s.table, s.column, "link", "=", other=(o.table, o.column))
+
+
+def _join_sides(cond: exp.Expression, scope: Scope) -> tuple[list[Source], list[Source]] | None:
     """A plain column = a plain column, or a plain column IN (SELECT one plain column): a link between tables."""
     if isinstance(cond, exp.EQ):
-        sides = [cond.left, cond.right]
-        return all(isinstance(o, exp.Column) and _plain(_operand_sources(o, scope)) for o in sides)
+        sides = [_operand_sources(o, scope) if isinstance(o, exp.Column) else None for o in (cond.left, cond.right)]
+        return (sides[0], sides[1]) if all(_plain(s) for s in sides) else None
     if isinstance(cond, exp.In) and isinstance(cond.this, exp.Column) and cond.args.get("query") is not None:
         query = cond.args["query"]
         child = _child_scope(scope, query.this if isinstance(query, exp.Subquery) else query)
-        return (child is not None and len(_leftmost(child).expression.expressions) == 1
-                and _plain(_operand_sources(cond.this, scope)) and _plain(_lineage_at(child, 0, None, True, Ctx())))
-    return False
+        if child is not None and len(_leftmost(child).expression.expressions) == 1:
+            mine, theirs = _operand_sources(cond.this, scope), _lineage_at(child, 0, None, True, Ctx())
+            return (mine, theirs) if _plain(mine) and _plain(theirs) else None
+    return None
 
 
 def _condition_uses(cond: exp.Expression, scope: Scope) -> Iterator[Use]:
-    """Everything a condition tests, except links between tables and IS NULL on a plain column."""
+    """Everything a condition tests, except IS NULL on a plain column."""
     op = cond.key.upper()
     if (isinstance(cond, exp.Is) and isinstance(cond.this, exp.Column) and isinstance(cond.expression, exp.Null)
             and _plain(_operand_sources(cond.this, scope))):
         return
-    if _is_join(cond, scope):
+    if sides := _join_sides(cond, scope):
+        yield from _links(*sides)
         return
     if isinstance(cond, _PREDICATE_OPS):
         operands = list(cond.iter_expressions()) + list(cond.args.get("expressions") or [])
@@ -396,6 +408,8 @@ def _key_uses(keys: list[exp.Expression], clause: str, scope: Scope, columns: di
             t = _operand_sources(key, scope)
         if t is None:
             yield Use("?", "?", clause, clause.upper(), False)
+        if plain:      # a UNION can feed two columns into one key, which lines their equal values up
+            yield from _links(*([s] for s in t or [] if s.agg != "count"))
         for s in t or []:
             if s.agg != "count":
                 yield Use(s.table, s.column, clause, f"{clause.upper()} BY", plain and s.direct)
@@ -406,6 +420,7 @@ def _merge_uses(scope: Scope) -> Iterator[Use]:
     for i in range(len(_leftmost(scope).expression.expressions)):
         branches = [_lineage_at(b, i, None, True, Ctx()) for b in scope.set_operation_scopes]
         if all(b and all(s.direct for s in b) for b in branches):
+            yield from _links(*branches)
             continue
         for s in (s for b in branches for s in b or []):
             if s.agg != "count":

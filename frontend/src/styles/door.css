@@ -105,3 +105,5 @@
 .crew__add b { font-size: 15px; line-height: 18px; color: #fff; }
 .crew__add:hover { background: #3a2d66; border-color: #fff; }
 .team__buttons { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }
+
+.team__approvals { display: grid; justify-items: start; gap: 14px; margin-top: 18px; }

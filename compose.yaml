@@ -1,6 +1,8 @@
 # Kavach + PostgreSQL 16 + MySQL 8.0, all seeded with the same Saffron Bank data.
 #   cp .env.example .env && docker compose up -d --build      then open http://localhost:8765
-# Everything listens on 127.0.0.1 only.
+# Everything listens on 127.0.0.1 only. Kavach signs in as kavach_reader, which can only SELECT (data/sql/*/03_reader.sh).
+# The databases are set up once: after changing a password, or coming from a version without that account, start afresh
+# with docker compose down -v.
 name: kavach
 
 services:
@@ -9,8 +11,8 @@ services:
     image: kavach:1.0.0
     environment:
       KAVACH_SECRET: ${KAVACH_SECRET:?set KAVACH_SECRET in .env (any long random string)}
-      KAVACH_PG_URL: postgresql+psycopg://${PG_USER:-saffron}:${PG_PASSWORD:-saffron_local_only}@postgres:5432/saffron_bank
-      KAVACH_MYSQL_URL: mysql+pymysql://${MYSQL_USER:-saffron}:${MYSQL_PASSWORD:-saffron_local_only}@mysql:3306/saffron_bank?charset=utf8mb4
+      KAVACH_PG_URL: postgresql+psycopg://kavach_reader:${KAVACH_DB_PASSWORD:-reader_local_only}@postgres:5432/saffron_bank
+      KAVACH_MYSQL_URL: mysql+pymysql://kavach_reader:${KAVACH_DB_PASSWORD:-reader_local_only}@mysql:3306/saffron_bank?charset=utf8mb4
     ports:
       - "127.0.0.1:8765:8765"
     volumes:
@@ -19,6 +21,10 @@ services:
       postgres: { condition: service_healthy }
       mysql: { condition: service_healthy }
     restart: unless-stopped
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
 
   postgres:
     image: postgres:16.15
@@ -26,6 +32,7 @@ services:
       POSTGRES_DB: saffron_bank
       POSTGRES_USER: ${PG_USER:-saffron}
       POSTGRES_PASSWORD: ${PG_PASSWORD:-saffron_local_only}
+      KAVACH_DB_PASSWORD: ${KAVACH_DB_PASSWORD:-reader_local_only}
     ports:
       - "127.0.0.1:55432:5432"
     volumes:
@@ -45,6 +52,7 @@ services:
       MYSQL_USER: ${MYSQL_USER:-saffron}
       MYSQL_PASSWORD: ${MYSQL_PASSWORD:-saffron_local_only}
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-root_local_only}
+      KAVACH_DB_PASSWORD: ${KAVACH_DB_PASSWORD:-reader_local_only}
     ports:
       - "127.0.0.1:53306:3306"
     volumes:

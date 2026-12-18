@@ -12,3 +12,5 @@ frontend/dist/
 
 # PostgreSQL made by scripts/start.sh
 .pgdata/
+
+.DS_Store

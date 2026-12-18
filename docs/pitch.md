@@ -22,12 +22,12 @@ Three lines everyone must be able to say:
 
 ## Speaker 1: the promise, and the first mask (0:00 to 1:15)
 
-*[A private browser window on the front page, cloth hanging. Everyone is signed in on the normal window behind it.]*
+*[A new browser tab on the front page, cloth hanging. Everyone is signed in on the tab next to it.]*
 
 > Priya works a bank's support desk. A customer calls about a blocked card. She opens his record and sees everything: card
 > number, PAN, Aadhaar, balance. She needed four digits.
 >
-> We built **Kavach**, Hindi for armour. *[tear the cloth, then close that window: Arman's desk is behind it]* It sits between the bank's people and
+> We built **Kavach**, Hindi for armour. *[tear the cloth, then close that tab: Arman's desk is next to it]* It sits between the bank's people and
 > its databases. **We don't mask the database. We mask the answer**, for whoever is asking, at the moment they ask.
 
 *[Ask page. Choose "One customer, every identifier", then press "Compare three badges".]*
@@ -124,7 +124,7 @@ Three lines everyone must be able to say:
 > And the promise that the data is never touched? Each of the nine tables has a seal made from every row. After everything we just
 > did to it: not one broken.
 >
-> **377 automated tests**, run against all three databases on every change. Twenty people asking at once for two minutes:
+> **419+ automated tests**, run against all three databases on every change. Twenty people asking at once for two minutes:
 > **4,332 questions, no errors**, typically 40 milliseconds each. **CUT** if short
 >
 > Priya still helps her customer. The analyst still gets the report. And nobody sees more than their job needs.
@@ -166,11 +166,13 @@ Being honest about limits scores better than bluffing.
 - [ ] **All three databases** only run on Arman's laptop (`scripts\start.ps1`, not `-SqliteOnly`). On Reyhan's Mac it's SQLite and
       PostgreSQL: say "it supports three, we're showing two".
 - [ ] On **Access**, make temporary passwords for the Teller, the Manager and Support. They last 12 hours, so do it that day.
-- [ ] Sign in Arman, the Teller, the Manager and Support. Each needs a fresh code from Arman's phone, so allow 30 seconds apiece.
+- [ ] Sign in Arman, the Teller, the Manager and Support. The others need a fresh code from his **Kavach approvals** entry,
+      so allow 30 seconds apiece. Do it all in **one browser tab and keep it open**: closing it signs everyone out.
       Press *Give Support every open case*.
-- [ ] Open http://localhost:8765 in a **private window** on top, for the cloth: it only hangs where nobody is signed in. It tears once
-      per page load, so reload that window after practising.
-- [ ] Scan Arman's QR code on a **second phone**.
+- [ ] Open http://localhost:8765 in a **new tab** for the cloth: it only hangs where nobody is signed in. It tears once
+      per page load, so reload that tab after practising.
+- [ ] On **Access**, Arman scans the **Kavach approvals** QR code, once. Without it nobody else can sign in.
+- [ ] Scan both of Arman's QR codes on a **second phone**.
 - [ ] On **Catalog**, check `transactions.ref_no` says `FREE_TEXT_PII`.
 - [ ] Walk through Speaker 4's part once: the request, the yes, the reveal.
 - [ ] Browser full screen, zoom 110 to 125% so the back row can read. Sound off, charger in, Wi-Fi off once everyone is signed in.

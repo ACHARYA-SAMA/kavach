@@ -319,7 +319,12 @@ export const api = {
   makePassword: (as: string, username: string) => post<{ username: string; password: string; expires_at: number }>("/api/passwords", { username }, as),
   takeBackPassword: (as: string, username: string) => call(`/api/passwords/${encodeURIComponent(username)}`, { method: "DELETE" }, as),
   me: (as: string) => call<User>("/api/me", {}, as),
-  forget: (username: string) => keep(username, null),
+  /** Ends the session on the server as well; the device forgets it whether or not the server can be reached. */
+  signOut: async (username: string) => {
+    const ended = call("/api/logout", { method: "POST" }, username).catch(() => undefined);
+    keep(username, null);
+    await ended;
+  },
   backends: (as: string) => call<BackendStatus[]>("/api/backends", {}, as),
   meta: () => call<Meta>("/api/meta"),
   schema: (as: string, backend: string) =>

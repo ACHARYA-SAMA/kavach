@@ -232,6 +232,8 @@ _TEXT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("PHONE", re.compile(r"(?<![\d+])(?:\+91[\s-]?|91[\s-]|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)")),
     ("DOB", re.compile(r"(?i)\b(?:dob|d\.o\.b\.?|date of birth|born on|birth date)[\s:.-]*"
                        r"(\d{1,2}[\s/.-](?:" + _MONTHS + r"|\d{1,2})[\s/.-]\d{2,4}|\d{4}[\s/.-]\d{1,2}[\s/.-]\d{1,2})")),
+    # the cue is often mistyped ("DpB 15-08-2005"); a full date from 1930 to 2009 in a note is nearly always a birth date
+    ("DOB", re.compile(r"(?i)(?<![\d/.-])(\d{1,2}[\s/.-](?:" + _MONTHS + r"|\d{1,2})[\s/.-](?:19[3-9]\d|200\d))(?![\d/-])")),
     ("MONEY", re.compile(r"(?i)(?:rs\.?|inr|₹)\s?\d[\d,]*(?:\.\d+)?(?:/-)?|\b\d[\d,]{2,}(?:\.\d+)?/-")),
     ("ACCOUNT_NUMBER", re.compile(r"(?<![\d\w])\d{9,18}(?![\d\w])")),
 ]

@@ -148,7 +148,8 @@ class MaskingEngine:
         return self.masker.scrub(text, {t: REDACT for t in TAGS}, self.known_names(backend, catalog))[0]
 
     # ------------------------------------------------------------ guard
-    def guard(self, analysis: Analysis, role: str, catalog: dict, backend: connectors.Backend) -> Guard:
+    def guard(self, analysis: Analysis, role: str, catalog: dict, backend: connectors.Backend,
+              hides: Callable[[str, str], bool]) -> Guard:
         g = Guard()
         typed = 0
         for use in analysis.uses:
@@ -164,6 +165,13 @@ class MaskingEngine:
                 continue
             ident = f"{use.table}.{use.column}"
             label = said(entry["detector"] if entry else None)
+            if use.clause == "link":
+                if hides(use.table, use.column) and not hides(*use.other):
+                    g.blocked = True
+                    g.flags.append({"level": "block", "code": "SEARCH_ORACLE",
+                                    "message": f"Matching {ident} with {'.'.join(use.other)}, which you can see, would show someone's "
+                                               f"{label} wherever the two are equal."})
+                continue
             if use.clause == "group" and not use.bare and (tag in (PII_HIGH, PII_MEDIUM) or tag == PSEUDO and role == "Analyst"):
                 g.blocked = True
                 g.flags.append({"level": "block", "code": "SEARCH_ORACLE",
@@ -407,7 +415,7 @@ class MaskingEngine:
         pipeline += [{"step": "parse", "ms": analysis.parse_ms}, {"step": "trace", "ms": analysis.trace_ms}]
 
         t1 = time.perf_counter()
-        guards = {r: self.guard(analysis, r, catalog, backend) for r in roles}
+        guards = {r: self.guard(analysis, r, catalog, backend, self.hides(r, catalog, policy, chosen[r])) for r in roles}
         pipeline.insert(1, {"step": "check", "ms": ms(t1)})
         if all(g.blocked for g in guards.values()):
             flags = guards[roles[0]].flags

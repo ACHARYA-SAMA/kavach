@@ -102,7 +102,8 @@ treatment, and no customer data leaves the machine.
 | `FREE_TEXT_PII` | Notes, tickets and references with any of the above inside | 8 |
 | `PSEUDONYMOUS_ID` | Customer ID | 7 |
 
-On this data it finds 6,881 card numbers in `transactions.ref_no`, whose header says "reference", and a PAN behind `col_7`.
+On this data the sample is enough to tag `transactions.ref_no`, whose header says "reference", and a PAN behind `col_7`. Counting the whole
+column afterwards, `ref_no` holds 6,881 valid card numbers.
 
 ## Who sees what
 
@@ -153,6 +154,7 @@ then `powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -SqliteOnly`. L
 ```bash
 cp .env.example .env      # then set KAVACH_SECRET to the output of: openssl rand -hex 32
 docker compose up -d --build
+docker compose exec app kavach enroll arman      # the one-time setup code for signing in, below
 ```
 
 The first start loads the data into both servers (1 to 3 minutes).
@@ -164,7 +166,7 @@ Five accounts, in `data/staff.csv`:
 | Account | Role | Signs in with |
 |---|---|---|
 | `arman` | Admin | his username and the six digits on his authenticator app |
-| `support` | Support | a temporary password Arman makes, **and** the six digits on Arman's authenticator at that moment |
+| `support` | Support | a temporary password Arman makes, **and** the six digits on Arman's **Kavach approvals** entry at that moment |
 | `analyst` | Analyst | the same |
 | `teller` | Teller | the same. Sees only their own branch's customers, partly masked |
 | `manager` | Branch Manager | the same. Sees only their own branch, and approves their own Tellers' requests to see one value |
@@ -173,15 +175,17 @@ A username alone never gets anyone in, and there is no demo mode.
 
 1. **Once, on the laptop:** from `backend`, run `.venv/bin/kavach enroll arman` (`.venv\Scripts\kavach` on Windows). It prints a one-time setup code (15
    minutes). On the sign-in page choose **Admin**, then *First time here? Set up your authenticator*, type `arman` and the code,
-   and scan the QR code with Google or Microsoft Authenticator. Scan it on a second phone too if someone else should be able to
-   approve sign-ins.
-2. **Arman signs in** with `arman` and the six digits his phone shows. He can stay signed in.
-3. On **Access**, Arman makes a temporary password for each of the others (it lasts 12 hours and is shown
+   and scan the QR code with Google or Microsoft Authenticator. Scan it on a second phone too, in case
+   one is lost.
+2. **Arman signs in** with `arman` and the six digits his phone shows.
+3. On **Access**, Arman presses *Add Kavach approvals to my authenticator* and scans that code too, once. It is a second entry whose
+   codes only approve other people. His own sign-in code is never read out: whoever heard it could sign in as him.
+4. Also on **Access**, he makes a temporary password for each of the others (it lasts 12 hours and is shown
    once), and presses *Give Support every open case*: Support only ever sees customers assigned to them.
-4. **Someone else signs in:** *Sign in someone else* in the top bar, or on another device. Choose **Temporary password**,
-   type the username, the password, and the six digits on Arman's phone right now. Arman stays signed in; the top
-   bar switches between everyone signed in on this device.
-5. Making a new password, or *Take it back*, signs that person out at once. Every sign-in is in the audit trail, with who
+5. **Someone else signs in:** *Sign in someone else* in the top bar, or on another device. Choose **Temporary password**,
+   type the username, the password, and the six digits on Arman's *Kavach approvals* entry right now. The top bar switches between
+   everyone signed in here. Sessions belong to that browser tab and end when it closes.
+6. Making a new password, or *Take it back*, signs that person out at once. Every sign-in is in the audit trail, with who
    approved it.
 
 ## A five-minute tour
@@ -224,9 +228,9 @@ kavach audit-clean [--apply]                  rewrite audit entries written befo
 ```
 
 **Postman**: import `frontend/public/kavach.postman_collection.json` and run the folders in order (29 requests, 51 checks). The
-first folder signs everyone in: type the six digits on Arman's authenticator into `arman_code`, `approval_code` and
-`approval_code_2` just before each request. `node scripts/run_postman.mjs` skips that folder and makes its sessions with the
-server's secret instead.
+first folder signs everyone in: type the six digits on Arman's authenticator into `arman_code`, and those on his *Kavach approvals*
+entry into `approval_code` and `approval_code_2`, just before each request. `node scripts/run_postman.mjs` skips that folder, makes its
+sessions with the server's secret instead, and runs the other 40 checks.
 
 ## Speed
 
@@ -254,6 +258,7 @@ What non-Admins can't do, with tests for each (`backend/tests`):
   noted in the audit trail. Values worked out inside the query are refused, because joined-up letters would try every PAN at once.
 - Spell out a name from free text. Only everyday words can be searched for, never names, digits or pieces of words.
 - Read a value from the number of rows. Table functions and `VALUES` lists are refused.
+- Match a hidden column with one they can see (`dob_dt = opened_on`). Hidden columns link only to columns that are hidden too.
 - Get anything out of a function Kavach doesn't know: its output is redacted.
 
 What is still possible, on purpose or by nature:
@@ -264,7 +269,7 @@ What is still possible, on purpose or by nature:
   locks them out automatically yet. No software stops someone photographing a screen.
 - The lookup limits slow guessing down; they don't end it. A masked birth date shows the year, so someone patient could still find
   the day in a couple of hours, leaving a trail of lookups.
-- Any role can filter and sort by balances, so a patient user can bracket one. The audit trail shows it.
+- Any role can filter and sort by balances and PIN codes, so a patient user can bracket one. The audit trail shows it.
 - Totals are rounded to 3 significant figures. That blunts comparing two totals, but it is not differential privacy.
 - Free-text scrubbing is best effort. On this data no full name stored in a name column survives; a name the bank has never
   stored could. Doubtful cells show how sure Kavach is.
@@ -272,20 +277,22 @@ What is still possible, on purpose or by nature:
   flag in the audit trail.
 - The Admin signs in with a TOTP code from an authenticator app (the secret is stored encrypted with a key derived from
   `KAVACH_SECRET`, each code is accepted once, and five wrong tries from one address lock that address out
-  for five minutes, so a stranger can't lock the Admin out). Everyone else needs a
-  temporary password (stored as a salted scrypt hash, 12 hours) and the Admin's code at that moment, which approves that one
-  sign-in. A session from a temporary password ends the moment the password is replaced, taken back or runs out; the Admin's
-  own session can't be ended early before its 12 hours. For real use, put Kavach behind your SSO and give it a SELECT-only
-  database account.
+  for five minutes, so a stranger can't easily lock the Admin out). Everyone else needs a temporary password (stored as a salted
+  scrypt hash, 12 hours) and a code from the Admin's separate approvals entry, which approves that one sign-in. Signing out ends the
+  session on the server. So does replacing or taking back a temporary password. For real use, put Kavach behind your SSO.
+- With Docker, Kavach reads the bank as `kavach_reader`, an account that can only `SELECT`. The other ways of starting it use the
+  database owner's account by default, in read-only sessions: set `KAVACH_PG_URL` and `KAVACH_MYSQL_URL` to a reading account.
+- There is no HTTPS of its own. Everything listens on 127.0.0.1; put a TLS proxy in front before anyone else connects.
 - Session tokens travel only in the `Authorization` header. A request with a token in its address is refused, so tokens stay
   out of server logs and browser history. The report and the scan stream are fetched with the header too.
+- Rule and tag changes, assignments, new passwords, sign-ins and failed sign-ins are in the audit trail too, so an Admin can't loosen a
+  rule unseen.
 - The audit trail and the compliance report keep who, when, what kind of question, the purpose and the outcome. Values typed
   into a query become `?`, a query refused before it could be read is kept as a fixed note, a database's own error text is not
   kept, break-glass records appear as keyed fingerprints and reasons with identifiers redacted. Entries written before this
   are withheld when shown; [docs/audit-retention.md](docs/audit-retention.md) has the cleanup plan.
 - Support reads only assigned customers, and Tellers and Managers only their own branch: every bank table in a query is cut down
-  to them before anything is
-  joined, counted or totalled, and break-glass checks the assignment when asking and again when showing. The
+  to them before anything is joined, counted or totalled, and break-glass checks the assignment when asking and again when showing. The
   re-identification meter is left out for them, because it counts whole tables.
 - The exported database views are a second layer, not a replacement: views can't trace queries or scrub text.
 
@@ -296,12 +303,12 @@ It is a working aid, not a certificate.
 
 ```bash
 cd backend && .venv/bin/python -m pytest -q     # tests for PostgreSQL and MySQL skip if they aren't running
-node scripts/run_postman.mjs                    # from the repo root, with the app running: 51 checks
+node scripts/run_postman.mjs                    # from the repo root, with the app running: 40 checks
 node scripts/shots.mjs out scripts/audit.json   # contrast, names, sizes and overflow on every page
 ```
 
-[CI](.github/workflows/ci.yml) runs 377 tests against live SQLite, PostgreSQL 16 and MySQL 8 on every pull request, builds the
-console, builds the Docker image and runs the Postman collection against it.
+[CI](.github/workflows/ci.yml) lints the code, checks it and its packages for known weaknesses (ruff, bandit, pip-audit, npm audit), runs
+419+ tests against live SQLite, PostgreSQL 16 and MySQL 8 as an account that can only read, builds the console, builds the Docker image and runs the Postman collection against it.
 
 | File | Covers |
 |---|---|
@@ -309,6 +316,7 @@ console, builds the Docker image and runs the Postman collection against it.
 | [`test_features.py`](backend/tests/test_features.py) | The three databases agree, break-glass, scores, report, command line |
 | [`test_hardening.py`](backend/tests/test_hardening.py) | Sign-in, audit trail, Support's assigned customers |
 | [`test_leaks.py`](backend/tests/test_leaks.py) | Answers that leak without being shown: blank cells, errors, row counts, guessed values, weak secrets |
+| [`test_audit.py`](backend/tests/test_audit.py) | What our own security audit found: hidden columns matched with visible ones, purpose rules, sessions, odd input |
 | [`test_branch.py`](backend/tests/test_branch.py) | Teller and Manager limits, and who may approve whom |
 
 ## Repo map
@@ -321,6 +329,7 @@ console, builds the Docker image and runs the Postman collection against it.
 | `data/` | The synthetic bank (SQLite file, and SQL for PostgreSQL and MySQL), the staff file |
 | `scripts/` | Start script, load test, Postman, screenshots and accessibility audit |
 | `docs/` | Design notes, audit retention plan, pitch, screenshots |
+| [`SECURITY.md`](SECURITY.md) | What is protected from whom, where each control lives, known limits |
 
 ## What's next
 

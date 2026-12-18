@@ -61,7 +61,7 @@ export default function App() {
     }
   };
   const signOut = (u: User) => {
-    api.forget(u.username);
+    void api.signOut(u.username);
     const rest = here.filter((x) => x.username !== u.username);
     setHere(rest);
     if (rest.length) wear(rest[0]);       // the next person signed in here, usually the Admin, carries on
