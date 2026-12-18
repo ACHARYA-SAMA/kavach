@@ -385,6 +385,10 @@ def test_totals_over_many_people_are_released():
     ("UPI/CR/528016298347/AGNES D'SOUZA/9999971074@tulsiupi/rent", "AGNES D'SOUZA"),
     ("pls block it asap\n- Krupa", "Krupa"),
     ("account kholna hai, mummy ka naam lalit yadav daal do", "lalit yadav"),
+    # red team, live server: a sign-off name with punctuation or emoji after it, and a double space inside a name
+    ("pls reverse\n- Krupa!!!", "Krupa"),
+    ("koi dusra number do\nKrupa 😡", "Krupa"),
+    ("name Lalit  Yadav", "Lalit  Yadav"),
 ])
 def test_known_names_are_found_in_any_case(text, name):
     from kavach.detectors import name_words
