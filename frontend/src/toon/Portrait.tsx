@@ -29,6 +29,9 @@ const LOOKS: Record<string, Look> = {
     extra: <g fill="#fff" fillOpacity=".35" strokeWidth="3.2"><circle cx="50" cy="57" r="9" /><circle cx="72" cy="57" r="9" /><path d="M59 56q2 -2 4 0M41 55l-5 -2M81 55l5 -2" fill="none" /></g>,
   },
 };
+LOOKS.support = LOOKS.support_ravi;      // the desks on the staff file wear the cover people's drawings
+LOOKS.analyst = LOOKS.analyst_kavya;
+
 const HAIR = [
   <path d="M36 50C32 26 44 19 61 19s29 7 25 31c-3 -10 -7 -13 -12 -14H48c-5 1 -9 4 -12 14Z" fill={INK} />,
   <path d="M35 60C30 28 42 18 61 18s31 10 26 42c-2 -14 -6 -20 -14 -24 -12 6 -26 4 -38 24Z" fill="#4a2a1a" />,

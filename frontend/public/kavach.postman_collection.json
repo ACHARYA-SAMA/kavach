@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Kavach: smart data masking (BFSI-01)",
-    "description": "Run the folders in order. `database` can be sqlite, postgres or mysql (cards columns need quotes in PostgreSQL).",
+    "description": "Run the folders in order. In folder 1, type the six digits on Arman's authenticator into arman_code, approval_code and approval_code_2 just before each request. `database` can be sqlite, postgres or mysql (cards columns need quotes in PostgreSQL).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -12,6 +12,26 @@
     {
       "key": "database",
       "value": "sqlite"
+    },
+    {
+      "key": "arman_code",
+      "value": ""
+    },
+    {
+      "key": "approval_code",
+      "value": ""
+    },
+    {
+      "key": "approval_code_2",
+      "value": ""
+    },
+    {
+      "key": "support_password",
+      "value": ""
+    },
+    {
+      "key": "analyst_password",
+      "value": ""
     },
     {
       "key": "admin",
@@ -36,10 +56,10 @@
   ],
   "item": [
     {
-      "name": "1. Pick up badges",
+      "name": "1. Sign in (by hand)",
       "item": [
         {
-          "name": "Pick up the Admin badge",
+          "name": "Arman signs in with his authenticator",
           "request": {
             "method": "POST",
             "header": [
@@ -49,10 +69,10 @@
               }
             ],
             "url": "{{base}}/api/login",
-            "description": "",
+            "description": "Set arman_code to the six digits on Arman's authenticator just before sending.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"admin_anita\"\n}",
+              "raw": "{\n  \"username\": \"arman\",\n  \"code\": \"{{arman_code}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -75,7 +95,87 @@
           ]
         },
         {
-          "name": "Pick up the Support badge",
+          "name": "Arman makes a temporary password for support",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{admin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/passwords",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"support\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('support_password', pm.response.json().password);",
+                  "pm.test(\"it lasts 12 hours\", () => { pm.expect(pm.response.json().expires_at - Date.now() / 1000).to.be.above(11 * 3600); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Arman makes a temporary password for analyst",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{admin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/passwords",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"analyst\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.collectionVariables.set('analyst_password', pm.response.json().password);",
+                  "pm.test(\"it lasts 12 hours\", () => { pm.expect(pm.response.json().expires_at - Date.now() / 1000).to.be.above(11 * 3600); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "Support signs in, approved by Arman",
           "request": {
             "method": "POST",
             "header": [
@@ -85,10 +185,10 @@
               }
             ],
             "url": "{{base}}/api/login",
-            "description": "",
+            "description": "Set approval_code to the six digits on Arman's authenticator just before sending.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"support_ravi\"\n}",
+              "raw": "{\n  \"username\": \"support\",\n  \"password\": \"{{support_password}}\",\n  \"approval\": \"{{approval_code}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -111,7 +211,7 @@
           ]
         },
         {
-          "name": "Pick up the Analyst badge",
+          "name": "Analyst signs in, approved by Arman",
           "request": {
             "method": "POST",
             "header": [
@@ -121,10 +221,10 @@
               }
             ],
             "url": "{{base}}/api/login",
-            "description": "",
+            "description": "Set approval_code_2 to the six digits on Arman's authenticator just before sending.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"username\": \"analyst_kavya\"\n}",
+              "raw": "{\n  \"username\": \"analyst\",\n  \"password\": \"{{analyst_password}}\",\n  \"approval\": \"{{approval_code_2}}\"\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -145,11 +245,89 @@
               }
             }
           ]
+        },
+        {
+          "name": "A username alone gets nobody in",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/login",
+            "description": "",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"support\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 401', () => pm.response.to.have.status(401));"
+                ]
+              }
+            }
+          ]
         }
       ]
     },
     {
-      "name": "2. Scanner",
+      "name": "2. Support's customers",
+      "item": [
+        {
+          "name": "Arman gives Support every open case",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{admin}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": "{{base}}/api/assignments/open-cases",
+            "description": "Support sees only assigned customers. Each case stops counting by itself when it closes.",
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"username\": \"support\"\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 200', () => pm.response.to.have.status(200));",
+                  "pm.test(\"open cases exist\", () => { pm.expect(pm.response.json().open_cases).to.be.above(0); });"
+                ]
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "3. Scanner",
       "item": [
         {
           "name": "See what it tagged",
@@ -182,7 +360,7 @@
       ]
     },
     {
-      "name": "3. One query, three badges",
+      "name": "4. One query, three badges",
       "item": [
         {
           "name": "Admin sees cards in full",
@@ -426,7 +604,7 @@
       ]
     },
     {
-      "name": "4. What gets refused",
+      "name": "5. What gets refused",
       "item": [
         {
           "name": "Writing",
@@ -567,7 +745,7 @@
       ]
     },
     {
-      "name": "5. Break-glass",
+      "name": "6. Break-glass",
       "item": [
         {
           "name": "Find a customer",
@@ -804,7 +982,7 @@
       ]
     },
     {
-      "name": "6. Proof",
+      "name": "7. Proof",
       "item": [
         {
           "name": "No stored row has changed",

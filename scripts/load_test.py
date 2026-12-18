@@ -7,6 +7,7 @@ as a failure."""
 from __future__ import annotations
 
 import argparse
+import sys
 import datetime as dt
 import json
 import random
@@ -42,7 +43,12 @@ def main() -> None:
     args = ap.parse_args()
 
     client = httpx.Client(base_url=args.url, timeout=30, limits=httpx.Limits(max_connections=args.users + 5))
-    tokens = [client.post("/api/login", json={"username": u}).json()["token"] for u in ("support_ravi", "analyst_kavya")]
+    # sessions made with the server's own secret (this script runs where the server runs); Support gets the open cases
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "backend"))
+    from kavach import auth as sessions
+    tokens = [sessions.issue(u, "totp") for u in ("support", "analyst")]
+    client.post("/api/assignments/open-cases", headers={"Authorization": f"Bearer {sessions.issue('arman', 'totp')}"},
+                json={"username": "support"})
     auth = {"Authorization": f"Bearer {tokens[0]}"}
     live = [b["key"] for b in client.get("/api/backends", headers=auth).json() if b["online"]]
     for b in live:      # the first question per database loads its known names; don't time that

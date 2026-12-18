@@ -92,7 +92,6 @@ export default function Proof() {
           <li><b>Postman collection</b><span>Every endpoint, with all three badges and checks on each answer.</span><a className="btn btn--plain" href="/kavach.postman_collection.json" download>Download</a></li>
           <li><b>API reference</b><span>Written by the server itself, and you can try calls on the page. Needs the internet.</span><a className="btn btn--plain" href="/docs" target="_blank" rel="noreferrer">Open</a></li>
           <li><b>Command line</b><span>The same engine, no browser.</span><code>kavach query --as support "SELECT * FROM cards"</code></li>
-          {admin && d.meta.demo && <li><b>Fresh start</b><span>Default rules, empty audit trail, no open requests. The bank's data was never changed, so there is nothing to restore there.</span><Reset onDone={() => { setTries([]); void check(); }} /></li>}
         </ul>
       </Sheet>
       </div>
@@ -122,19 +121,6 @@ function ReportButton() {
     }
   };
   return <span className="glass__buttons"><Btn onClick={() => void open()} disabled={busy}>{busy ? "Writing it" : "Open the report"}</Btn>{error && <span className="fine">{error}</span>}</span>;
-}
-
-function Reset({ onDone }: { onDone: () => void }) {
-  const d = useDesk();
-  const [step, setStep] = useState<"idle" | "sure" | "busy" | "done">("idle");
-  if (step === "done") return <span className="needed"><Icon.tick />Done</span>;
-  if (step === "idle") return <Btn onClick={() => setStep("sure")}>Reset the demo</Btn>;
-  return (
-    <span className="glass__buttons">
-      <Btn look="ink" disabled={step === "busy"} onClick={async () => { setStep("busy"); await api.resetDemo(d.user.username); setStep("done"); onDone(); }}>{step === "busy" ? "Resetting" : "Yes, clear the audit trail"}</Btn>
-      {step === "sure" && <Btn look="quiet" onClick={() => setStep("idle")}>Keep it</Btn>}
-    </span>
-  );
 }
 
 function Speed({ perf }: { perf: Performance | null }) {

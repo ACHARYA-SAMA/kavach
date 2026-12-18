@@ -9,7 +9,6 @@ services:
     image: kavach:1.0.0
     environment:
       KAVACH_SECRET: ${KAVACH_SECRET:?set KAVACH_SECRET in .env (any long random string)}
-      KAVACH_DEMO: ${KAVACH_DEMO:-0}
       KAVACH_PG_URL: postgresql+psycopg://${PG_USER:-saffron}:${PG_PASSWORD:-saffron_local_only}@postgres:5432/saffron_bank
       KAVACH_MYSQL_URL: mysql+pymysql://${MYSQL_USER:-saffron}:${MYSQL_PASSWORD:-saffron_local_only}@mysql:3306/saffron_bank?charset=utf8mb4
     ports:

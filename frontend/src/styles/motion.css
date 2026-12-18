@@ -117,3 +117,9 @@
   .how__pipe li::before { background: linear-gradient(#fff 5px, transparent 5px), repeating-linear-gradient(90deg, #cfc9e2 0 26px, #b4abd3 26px 34px); animation: pipe 1.6s linear infinite; }
   @keyframes pipe { to { background-position: 0 0, 34px 0; } }
 }
+@media (prefers-reduced-motion: no-preference) {
+  .desk__mode button[aria-pressed="true"] { animation: pill 0.4s cubic-bezier(0.3, 1.6, 0.5, 1); }
+  .here { animation: rise 0.45s var(--ease) both; }
+  .crew__add .icon { transition: rotate 0.3s cubic-bezier(0.3, 1.6, 0.5, 1); }
+  .crew__add:hover .icon { rotate: 90deg; }
+}

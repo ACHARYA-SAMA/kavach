@@ -3,7 +3,7 @@ import re
 import pytest
 from fastapi.testclient import TestClient
 
-from kavach import connectors
+from kavach import auth, connectors
 from kavach.api import app
 from kavach.detectors import DETECTORS, find_entities, luhn_ok, name_hint, verhoeff_ok
 from kavach.lineage import QueryRejected, analyze
@@ -14,7 +14,8 @@ client = TestClient(app)
 
 
 def token(user: str) -> dict:
-    return {"Authorization": "Bearer " + client.post("/api/login", json={"username": user}).json()["token"]}
+    """A session for a sample person, made directly: these tests are about masking. test_hardening.py signs in for real."""
+    return {"Authorization": "Bearer " + auth.issue(user, "totp")}
 
 
 ADMIN, SUPPORT, ANALYST = token("admin_anita"), token("support_ravi"), token("analyst_kavya")

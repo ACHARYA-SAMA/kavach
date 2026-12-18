@@ -5,7 +5,7 @@
   kavach compare "SELECT ..."                 one record, three clearances
   kavach parity --as analyst "SELECT ..."     same answer from every database?
   kavach verify                               prove no stored row changed
-  kavach enroll admin_anita                   one-time setup code for someone's authenticator app
+  kavach enroll arman                         one-time setup code for an Admin's authenticator app
   kavach audit-clean [--apply]                rewrite audit entries written before values were scrubbed
 """
 from __future__ import annotations
@@ -125,7 +125,7 @@ def _parser() -> argparse.ArgumentParser:
         else:
             p.add_argument("--as", dest="role", default="support", choices=["admin", "support", "analyst"])
     sub.add_parser("verify", help="prove no stored row changed")
-    e = sub.add_parser("enroll", help="issue a one-time setup code for someone's authenticator app")
+    e = sub.add_parser("enroll", help="one-time setup code for an Admin's authenticator app")
     e.add_argument("username")
     c = sub.add_parser("audit-clean", help="rewrite audit entries written before values were scrubbed")
     c.add_argument("--apply", action="store_true", help="rewrite them (without it, only count them)")
@@ -141,8 +141,9 @@ def main(argv: list[str] | None = None) -> int:
     from . import api, auth, connectors, parity, scanner, settings
 
     if args.cmd == "enroll":
-        if args.username not in auth.users():
-            print(f"No user called {args.username} in {settings.USERS_CSV}.", file=sys.stderr)
+        if auth.users().get(args.username, {}).get("role") != "Admin":
+            print(f"No Admin called {args.username} in {settings.USERS_CSV}. Only Admins use an authenticator; "
+                  f"everyone else gets a temporary password from an Admin.", file=sys.stderr)
             return 1
         code = auth.new_setup_code()
         api.store.setup_code_add(auth.setup_digest(code), args.username, time.time() + auth.SETUP_MINUTES * 60, "cli")

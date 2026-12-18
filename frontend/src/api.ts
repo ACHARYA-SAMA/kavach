@@ -100,9 +100,8 @@ export interface QueryResult {
 }
 
 export interface Meta {
-  /** demo mode: badges by name, whole tables for Support. Off means authenticator sign-in only. */
-  demo: boolean;
   anyone_enrolled: boolean;
+  temp_password_hours: number;
   max_rows: number;
   purposes: { key: string; label: string; why: string; roles: Role[]; needs: Tag[] }[];
   default_purpose: Record<Role, string>;
@@ -152,6 +151,13 @@ export interface Setup {
   link: string;
   /** QR modules, one string of 0s and 1s per row */
   qr: string[];
+}
+
+export interface TempPassword {
+  username: string;
+  expires_at: number;
+  issued_by: string;
+  issued_at: number;
 }
 
 export interface UserRisk {
@@ -224,13 +230,13 @@ export type Preview = Record<Tag, { sample: string; kind: string | null; roles: 
 
 const TOKENS_KEY = "kavach.tokens";
 const tokens: Record<string, string> = JSON.parse(localStorage.getItem(TOKENS_KEY) || "{}");
-let demo = true;
 const keep = (username: string, token: string | null) => {
   if (token) tokens[username] = token;
   else delete tokens[username];
   localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
 };
-/** Fired when the server stops accepting a badge outside demo mode: the app goes back to the sign-in page. */
+/** Fired with the username when the server stops accepting that person's session (it ran out, or their temporary
+    password was taken back): the app drops them from this device. */
 export const SIGNED_OUT = "kavach:signed-out";
 
 export class ApiError extends Error {
@@ -239,7 +245,7 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(path: string, init: RequestInit = {}, as?: string, retried = false): Promise<T> {
+async function call<T>(path: string, init: RequestInit = {}, as?: string): Promise<T> {
   const token = as ? tokens[as] : undefined;
   const res = await fetch(path, {
     ...init,
@@ -249,14 +255,9 @@ async function call<T>(path: string, init: RequestInit = {}, as?: string, retrie
       ...init.headers,
     },
   });
-  if (res.status === 401 && as && !retried) {
-    if (demo) {
-      // the badge expired (12 h) or the server has a new secret: pick it up again once
-      await api.login(as);
-      return call<T>(path, init, as, true);
-    }
+  if (res.status === 401 && as) {
     keep(as, null);
-    dispatchEvent(new Event(SIGNED_OUT));
+    dispatchEvent(new CustomEvent(SIGNED_OUT, { detail: as }));
   }
   if (!res.ok) {
     let msg = res.statusText;
@@ -296,21 +297,23 @@ async function stream(path: string, as: string, onEvent: (ev: Record<string, unk
 }
 
 export const api = {
-  setDemo: (on: boolean) => { demo = on; },
-  users: (as?: string) => call<User[]>("/api/users", {}, as),
-  /** A demo badge, by name. Only works in demo mode. */
-  login: (username: string) => signedIn("/api/login", { username }),
-  /** The six-digit code from an authenticator app. */
+  users: (as: string) => call<User[]>("/api/users", {}, as),
+  /** An Admin: the six-digit code from their authenticator app. */
   signIn: (username: string, code: string) => signedIn("/api/login", { username, code }),
+  /** Anyone else: the temporary password an Admin made, and the code on that Admin's authenticator right now. */
+  staffSignIn: (username: string, password: string, approval: string) => signedIn("/api/login", { username, password, approval }),
+  /** Everyone with a live session on this device, so one person can sign someone else in without signing out. */
+  signedInHere: () => Object.keys(tokens),
   setup: (username: string, setup_code?: string) =>
     call<Setup>("/api/totp/setup", { method: "POST", body: JSON.stringify({ username, setup_code: setup_code || null }) }),
   confirm: (username: string, code: string, setup_code?: string) => signedIn("/api/totp/confirm", { username, code, setup_code: setup_code || null }),
-  invite: (as: string, username: string) => post<{ username: string; setup_code: string; minutes: number }>("/api/totp/invite", { username }, as),
+  passwords: (as: string) => call<TempPassword[]>("/api/passwords", {}, as),
+  makePassword: (as: string, username: string) => post<{ username: string; password: string; expires_at: number }>("/api/passwords", { username }, as),
+  takeBackPassword: (as: string, username: string) => call(`/api/passwords/${encodeURIComponent(username)}`, { method: "DELETE" }, as),
   me: (as: string) => call<User>("/api/me", {}, as),
   forget: (username: string) => keep(username, null),
   token: (username: string) => tokens[username],
   backends: (as: string) => call<BackendStatus[]>("/api/backends", {}, as),
-  ensure: async (username: string) => { if (!tokens[username] && demo) await api.login(username); },
   meta: () => call<Meta>("/api/meta"),
   schema: (as: string, backend: string) =>
     call<{ tables: { name: string; columns: { name: string }[] }[] }>(`/api/schema?backend=${backend}`, {}, as),
@@ -325,11 +328,11 @@ export const api = {
   revealGlass: (as: string, id: number) => post<{ value: unknown; expires_at: number; audit_id: number }>(`/api/breakglass/${id}/reveal`, {}, as),
   risk: (as: string) => call<UserRisk[]>("/api/risk/users", {}, as),
   performance: (as: string) => call<Performance>("/api/performance", {}, as),
-  resetDemo: (as: string) => post<{ ok: boolean }>("/api/demo/reset", {}, as),
   report: (as: string, backend: string) => call<string>(`/api/report?backend=${backend}`, {}, as),
   assignments: (as: string) => call<{ enforced: boolean; roles: Role[]; assignments: Assignment[] }>("/api/assignments", {}, as),
   assign: (as: string, username: string, id: { customer_id?: string; ticket_id?: string }) => post<Assignment>("/api/assignments", { username, ...id }, as),
   unassign: (as: string, id: number) => call(`/api/assignments/${id}`, { method: "DELETE" }, as),
+  assignOpenCases: (as: string, username: string) => post<{ assigned: number; open_cases: number }>("/api/assignments/open-cases", { username }, as),
   catalog: (as: string, backend: string) => call<Finding[]>(`/api/catalog?backend=${backend}`, {}, as),
   override: (as: string, backend: string, f: Finding, tag: string) =>
     call(`/api/catalog/${backend}/${encodeURIComponent(f.table)}/${encodeURIComponent(f.column)}`, {

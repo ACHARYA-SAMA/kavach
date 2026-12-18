@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, ROLE_INFO, ROLES, type Meta, type Setup, type User } from "../api";
+import { api, type Meta, type Setup, type User } from "../api";
 import machine from "../art/machine.svg";
 import catalog from "../art/catalog.svg";
 import proof from "../art/proof.svg";
@@ -11,9 +11,7 @@ import { CodeBoxes, Countdown, Qr } from "../toon/Code";
 import { Dhaal, type Mood } from "../toon/Dhaal";
 import { Portrait } from "../toon/Portrait";
 import { Wave } from "../toon/shapes";
-import { Value } from "../toon/Value";
 
-const CARD: Record<string, [string, string]> = { Admin: ["4111 1111 1954 1924", "CLEAR"], Support: ["4111-XXXX-XXXX-1924", "PARTIAL"], Analyst: ["tok_9f2c41d07b6e", "HASH"] };
 const STEPS = [
   { icon: Icon.eye, name: "Read", does: "Your SQL becomes a tree, in that database's own grammar." },
   { icon: Icon.shield, name: "Check", does: "One SELECT, the bank's tables only, and no guessing games." },
@@ -115,20 +113,23 @@ async function printMask(ctx: CanvasRenderingContext2D, w: number, h: number) {
   ctx.fillText("✂", 30, h * 0.72 - 12);
 }
 
-/* ---------------------------------------------------------------- the desk: sign in with an authenticator */
-type Step = "code" | "setup" | "scan";
+/* ---------------------------------------------------------------- the desk: who may come in, and how */
+type Mode = "admin" | "staff";
+type Step = "code" | "setup" | "scan" | "password";
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 const pause = (ms: number) => new Promise((r) => setTimeout(r, calm() ? 0 : ms));
 
-function Desk({ meta, onSignedIn, onTour }: { meta: Meta; onSignedIn: (u: User) => void; onTour?: () => void }) {
-  const [step, setStep] = useState<Step>("code");
-  const [username, setUsername] = useState(() => localStorage.getItem("kavach.user") ?? "");
+function Desk({ meta, onSignedIn, staffFirst }: { meta: Meta; onSignedIn: (u: User) => void; staffFirst: boolean }) {
+  const [step, setStep] = useState<Step>(staffFirst ? "password" : "code");
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [setupCode, setSetupCode] = useState("");
   const [setup, setSetup] = useState<Setup | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [state, setState] = useState<"wrong" | "right">();
+  const mode: Mode = step === "password" ? "staff" : "admin";
 
   const go = (s: Step) => { setStep(s); setError(null); setCode(""); setState(undefined); };
   const send = async () => {
@@ -140,7 +141,8 @@ function Desk({ meta, onSignedIn, onTour }: { meta: Meta; onSignedIn: (u: User) 
         setSetup(await api.setup(username.trim(), setupCode.trim()));
         go("scan");
       } else {
-        const user = step === "scan" ? await api.confirm(username.trim(), code, setupCode.trim()) : await api.signIn(username.trim(), code);
+        const user = step === "scan" ? await api.confirm(username.trim(), code, setupCode.trim())
+          : step === "password" ? await api.staffSignIn(username.trim(), password, code) : await api.signIn(username.trim(), code);
         setState("right");
         await pause(700);
         onSignedIn(user);
@@ -155,26 +157,39 @@ function Desk({ meta, onSignedIn, onTour }: { meta: Meta; onSignedIn: (u: User) 
     }
   };
   const submit = (e: FormEvent) => { e.preventDefault(); void send(); };
-  useEffect(() => { if (code.length === 6 && step !== "setup" && username.trim()) void send(); }, [code]);   // eslint-disable-line react-hooks/exhaustive-deps
+  const ready = !!username.trim() && (step === "setup" ? !!setupCode.trim() : code.length === 6 && (step !== "password" || !!password));
+  useEffect(() => { if (code.length === 6 && ready) void send(); }, [code]);   // eslint-disable-line react-hooks/exhaustive-deps
 
   const mood: Mood = state === "right" ? "proud" : state === "wrong" ? "stop" : busy ? "look" : code ? "nod" : "idle";
   const say = {
-    code: ["Show your badge", "Your username and the six digits your authenticator app shows right now."],
-    setup: ["Set up an authenticator", meta.demo ? "Demo mode: no setup code needed." : "You need the one-time setup code an Admin gave you."],
+    code: ["Show your badge", "Admins: your username and the six digits your authenticator shows right now."],
+    setup: ["Set up your authenticator", "For Admins. You need the one-time setup code that kavach enroll printed."],
     scan: ["Scan this with your phone", "Then type the six digits it shows, to prove it worked."],
+    password: ["Sign in with a temporary password", `The Admin made it for you; it lasts ${meta.temp_password_hours} hours. They approve each sign-in with the six digits on their authenticator.`],
   }[step];
   return (
     <form className="desk" onSubmit={submit} data-step={step}>
+      <div className="desk__mode" role="group" aria-label="How are you signing in?">
+        <button type="button" aria-pressed={mode === "admin"} onClick={() => go("code")}><Icon.lock /> Admin</button>
+        <button type="button" aria-pressed={mode === "staff"} onClick={() => go("password")}><Icon.key /> Temporary password</button>
+      </div>
       <div className="desk__head">
         <Dhaal mood={mood} size={92} />
         <div><h2>{say[0]}</h2><p>{say[1]}</p></div>
       </div>
       {step !== "scan" && (
         <label className="field"><span>Username</span>
-          <input className="input" name="username" autoComplete="username" spellCheck={false} placeholder="admin_anita" value={username} onChange={(e) => setUsername(e.target.value)} />
+          <input className="input" name="username" autoComplete="username" spellCheck={false} autoCapitalize="none"
+            placeholder={mode === "admin" ? "arman" : "support or analyst"} value={username} onChange={(e) => setUsername(e.target.value)} />
         </label>
       )}
-      {step === "setup" && !meta.demo && (
+      {step === "password" && (
+        <label className="field"><span>Temporary password</span>
+          <input className="input input--mono" type="password" name="password" autoComplete="current-password" spellCheck={false}
+            placeholder="XXXX-XXXX-XXXX" value={password} onChange={(e) => setPassword(e.target.value)} />
+        </label>
+      )}
+      {step === "setup" && (
         <label className="field"><span>Setup code</span>
           <input className="input input--mono" autoComplete="off" spellCheck={false} placeholder="XXXX-XXXX-XXXX" value={setupCode} onChange={(e) => setSetupCode(e.target.value.toUpperCase())} />
         </label>
@@ -184,7 +199,7 @@ function Desk({ meta, onSignedIn, onTour }: { meta: Meta; onSignedIn: (u: User) 
           <Qr rows={setup.qr} label={`QR code that adds ${setup.username} to an authenticator app`} />
           <ol className="desk__steps">
             <li>Open Google Authenticator, Microsoft Authenticator or any app that shows six-digit codes.</li>
-            <li>Add an account and scan the code.</li>
+            <li>Add an account and scan the code. Scan it on a second phone too if someone else should be able to approve sign-ins.</li>
             <li>Type the six digits it shows.</li>
           </ol>
           <details className="desk__key">
@@ -195,25 +210,22 @@ function Desk({ meta, onSignedIn, onTour }: { meta: Meta; onSignedIn: (u: User) 
         </div>
       )}
       {step !== "setup" && (
-        <div className="field"><span>Code from your authenticator</span>
-          <span className="desk__code"><CodeBoxes value={code} onChange={setCode} state={state} autoFocus={step === "scan"} /><Countdown /></span>
+        <div className="field"><span>{step === "password" ? "Approval code from the Admin's authenticator" : "Code from your authenticator"}</span>
+          <span className="desk__code"><CodeBoxes value={code} onChange={setCode} state={state} autoFocus={step === "scan"}
+            label={step === "password" ? "Six-digit approval code from the Admin's authenticator" : undefined} /><Countdown /></span>
         </div>
       )}
       {error && <Notice level="block" title={step === "setup" ? "Can't set that up" : "Not signed in"}>{error}</Notice>}
       {step === "code" && !meta.anyone_enrolled && (
-        <Notice level="info" title="Nobody can sign in yet">Someone with access to the server runs <code>kavach enroll &lt;username&gt;</code> and hands you the one-time setup code it prints.</Notice>
+        <Notice level="info" title="Nobody can sign in yet">On the server, run <code>kavach enroll arman</code>. It prints a one-time setup code: choose "First time here?" below and type it in.</Notice>
       )}
       <div className="desk__go">
-        <Btn type="submit" look="sun" disabled={busy || !username.trim() || (step !== "setup" && code.length < 6)}>
-          {busy ? "Checking" : step === "code" ? "Sign in" : step === "setup" ? "Show my QR code" : "Turn it on and sign in"}
+        <Btn type="submit" look="sun" disabled={busy || !ready}>
+          {busy ? "Checking" : step === "setup" ? "Show my QR code" : step === "scan" ? "Turn it on and sign in" : "Sign in"}
         </Btn>
-        {step === "code"
-          ? <button type="button" className="desk__link" onClick={() => go("setup")}>First time here? Set up an authenticator</button>
-          : <button type="button" className="desk__link" onClick={() => go("code")}>Back to sign in</button>}
+        {step === "code" && <button type="button" className="desk__link" onClick={() => go("setup")}>First time here? Set up your authenticator</button>}
+        {(step === "setup" || step === "scan") && <button type="button" className="desk__link" onClick={() => go("code")}>Back to sign in</button>}
       </div>
-      {meta.demo && onTour && (
-        <p className="desk__demo"><b>Judging the demo?</b> <a href="#badges">Wear a demo badge</a>, no code needed, or <button type="button" className="desk__link" onClick={onTour}>take the 90-second tour</button>.</p>
-      )}
     </form>
   );
 }
@@ -221,10 +233,10 @@ function Desk({ meta, onSignedIn, onTour }: { meta: Meta; onSignedIn: (u: User) 
 /* ---------------------------------------------------------------- the front door */
 let unveiled = false;     // the cloth hangs once per page load, not every time someone signs out
 
-export default function Cover({ meta, users, error, onPick, onSignedIn }: {
-  meta: Meta; users: User[]; error: string | null; onPick: (u: User, tour?: boolean) => void; onSignedIn: (u: User) => void;
+export default function Cover({ meta, here, error, onSignedIn, onBack, onContinue }: {
+  meta: Meta; here: User[]; error: string | null; onSignedIn: (u: User) => void; onBack?: () => void; onContinue: (u: User) => void;
 }) {
-  const [cloth, setCloth] = useState(() => !unveiled && clothWanted());
+  const [cloth, setCloth] = useState(() => !unveiled && !here.length && clothWanted());
   const [falling, setFalling] = useState(false);
   const gone = useCallback(() => { unveiled = true; setCloth(false); }, []);
   useEffect(() => {
@@ -236,9 +248,6 @@ export default function Cover({ meta, users, error, onPick, onSignedIn }: {
     return () => { root.classList.remove("hung"); removeEventListener("keydown", key); };
   }, [cloth]);
 
-  const crew = ROLES.map((r) => users.find((u) => u.role === r)).filter((u): u is User => !!u);
-  const others = users.filter((u) => !crew.includes(u));
-  const tour = meta.demo && crew.length ? () => onPick(crew[0], true) : undefined;
   return (
     <main className="front" data-unveiled={!cloth || undefined}>
       {cloth && (
@@ -255,45 +264,20 @@ export default function Cover({ meta, users, error, onPick, onSignedIn }: {
           <div className="hero__text">
             <h1>Kavach</h1>
             <p className="hero__line">One question. Three&nbsp;badges. Three&nbsp;different&nbsp;answers.</p>
+            {here.length > 0 && (
+              <div className="here" aria-label="Signed in on this device">
+                <span>Signed in here, and staying signed in:</span>
+                {here.map((u) => <Btn key={u.username} onClick={() => onContinue(u)}><Portrait user={u} size={30} />Continue as {u.display_name.split(" ")[0]}</Btn>)}
+                {onBack && <button type="button" className="desk__link" onClick={onBack}>Back</button>}
+              </div>
+            )}
             {error && <Notice level="block" title="Can't sign you in">{error}</Notice>}
-            <Desk meta={meta} onSignedIn={onSignedIn} onTour={tour} />
+            <Desk meta={meta} onSignedIn={onSignedIn} staffFirst={here.some((u) => u.role === "Admin")} />
           </div>
           <img className="hero__art" src={machine} width="920" height="760" alt="Dhaal, a giant robot. Cards ride in on a belt, a huge marker covers the private parts, and three pipes send out three versions to three people. A burglar watches the belt." />
         </div>
       </section>
-      <Wave above="var(--rani)" below={meta.demo ? "var(--sun)" : "#fff"} />
-
-      {meta.demo && crew.length > 0 && (
-        <section className="pick" id="badges">
-          <svg className="ribbons" viewBox="0 0 1200 170" preserveAspectRatio="none" aria-hidden="true">
-            {[["#4f86ff", "M760 -30C760 70 200 40 200 175"], ["#ff8f2e", "M830 -30C830 90 600 50 600 175"], ["#ff7eb6", "M900 -30C900 80 1000 60 1000 175"]].map(([c, d]) => (
-              <g key={c} fill="none" vectorEffect="non-scaling-stroke"><path d={d} stroke="#1b1238" strokeWidth="34" vectorEffect="non-scaling-stroke" /><path d={d} stroke={c} strokeWidth="27" vectorEffect="non-scaling-stroke" /><path className="ribbons__flow" d={d} stroke="#fff" strokeWidth="5" vectorEffect="non-scaling-stroke" /></g>
-            ))}
-          </svg>
-          <h2 className="pick__title">Demo badges</h2>
-          <p className="pick__lead">Demo mode is on, so these work without a code. The data is synthetic, and the server still decides what each badge may see.</p>
-          <div className="pick__cards">
-            {crew.map((u, i) => {
-              const [value, how] = CARD[u.role];
-              return (
-                <button key={u.username} type="button" className="badge" data-role={u.role} style={{ ["--i" as string]: i }} onClick={() => onPick(u)}>
-                  <span className="badge__slot" aria-hidden="true" />
-                  <Portrait user={u} size={112} />
-                  <span className="badge__name">{u.display_name}</span>
-                  <span className="badge__role">{u.role}</span>
-                  <span className="badge__sees">{ROLE_INFO[u.role].sees}</span>
-                  <span className="badge__value"><Value value={value} strategy={how} kind="CARD_NUMBER" /></span>
-                  <span className="badge__go">Wear this badge</span>
-                </button>
-              );
-            })}
-          </div>
-          <div className="pick__more">
-            <details><summary>Six more people work here</summary><div>{others.map((u) => <Btn key={u.username} onClick={() => onPick(u)}><Portrait user={u} size={30} />{u.display_name}, {u.role}</Btn>)}</div></details>
-          </div>
-        </section>
-      )}
-      {meta.demo && crew.length > 0 && <Wave above="var(--sun)" below="#fff" />}
+      <Wave above="var(--rani)" below="#fff" />
 
       <section className="how">
         <h2>What happens to your question</h2>
@@ -306,7 +290,6 @@ export default function Cover({ meta, users, error, onPick, onSignedIn }: {
       <section className="found">
         <h2>Already at work on Saffron Bank</h2>
         <ul>{FOUND.map((f, i) => <li key={f.n} style={{ ["--i" as string]: i }}><img src={f.art} alt="" width="260" height="210" /><b>{f.n}</b><p>{f.what}</p></li>)}</ul>
-        {tour && <Btn look="sun" onClick={tour}><Icon.play /> Show me in 90 seconds</Btn>}
       </section>
     </main>
   );

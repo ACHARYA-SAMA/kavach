@@ -1,6 +1,7 @@
 // Runs the Postman collection without Postman, so CI can keep it honest: node scripts/run_postman.mjs [baseUrl] [database]
 // Understands only what our own collection uses.
 import { readFileSync } from "node:fs";
+import { mint, secret, STAFF } from "./session.mjs";
 
 const c = JSON.parse(readFileSync(new URL("../frontend/public/kavach.postman_collection.json", import.meta.url), "utf8"));
 const vars = Object.fromEntries(c.variable.map((v) => [v.key, v.value]));
@@ -8,6 +9,10 @@ if (process.argv[2]) vars.base = process.argv[2];
 if (process.argv[3]) vars.database = process.argv[3];
 const fill = (s) => s.replace(/\{\{(\w+)\}\}/g, (_, k) => vars[k]);
 let failed = 0, passed = 0;
+// The sign-in folder needs codes off Arman's phone. Without them, a script makes sessions with the server's secret and
+// skips that folder; everything after it runs as normal.
+const byScript = !vars.admin && secret();
+if (byScript) for (const [k, u] of [["admin", STAFF.Admin], ["support", STAFF.Support], ["analyst", STAFF.Analyst]]) vars[k] = mint(u);
 
 const want = (x) => {
   const ok = (cond, what) => { if (!cond) throw new Error(`${JSON.stringify(x)?.slice(0, 120)} ${what}`); };
@@ -22,6 +27,7 @@ const want = (x) => {
 
 for (const folder of c.item) {
   console.log(folder.name);
+  if (byScript && folder.name.includes("(by hand)")) { console.log("  skipped: sessions made by the script"); continue; }
   for (const it of folder.item) {
     const r = it.request;
     const res = await fetch(fill(r.url), { method: r.method, headers: Object.fromEntries(r.header.map((h) => [h.key, fill(h.value)])), body: r.body && fill(r.body.raw) });

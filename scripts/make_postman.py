@@ -2,8 +2,9 @@
 
     python scripts/make_postman.py
 
-Run the folders top to bottom: the first one signs in all three badges and keeps their tokens. Signing in by name
-works only when the server runs in demo mode (KAVACH_DEMO=1); outside it, sign in with an authenticator code."""
+Run the folders top to bottom. The first signs everyone in: Arman with his authenticator code, the desks with the
+temporary passwords Arman makes there and his approval codes, typed into the collection variables just before sending.
+scripts/run_postman.mjs skips that folder and makes sessions with the server's secret instead."""
 import json
 from pathlib import Path
 
@@ -30,10 +31,21 @@ def check(text, code):
     return f"pm.test({json.dumps(text)}, () => {{ {code} }});"
 
 
-def login(role, user):
-    return item(f"Pick up the {role} badge", "POST", "/api/login", body={"username": user}, tests=[
-        status(), f"pm.collectionVariables.set('{role.lower()}', pm.response.json().token);",
-        check("the server decides the role", f"pm.expect(pm.response.json().user.role).to.eql('{role}');")])
+def signed_in(var, role):
+    return [status(), f"pm.collectionVariables.set('{var}', pm.response.json().token);",
+            check("the server decides the role", f"pm.expect(pm.response.json().user.role).to.eql('{role}');")]
+
+
+def temp_password(user):
+    return item(f"Arman makes a temporary password for {user}", "POST", "/api/passwords", "admin", {"username": user}, [
+        status(), f"pm.collectionVariables.set('{user}_password', pm.response.json().password);",
+        check("it lasts 12 hours", "pm.expect(pm.response.json().expires_at - Date.now() / 1000).to.be.above(11 * 3600);")])
+
+
+def staff_login(user, role, code_var):
+    return item(f"{role} signs in, approved by Arman", "POST", "/api/login",
+                body={"username": user, "password": "{{" + user + "_password}}", "approval": "{{" + code_var + "}}"},
+                tests=signed_in(user, role), note=f"Set {code_var} to the six digits on Arman's authenticator just before sending.")
 
 
 def ask(sql, purpose=None, backend="{{database}}"):
@@ -41,7 +53,18 @@ def ask(sql, purpose=None, backend="{{database}}"):
 
 
 FOLDERS = [
-    ("1. Pick up badges", [login("Admin", "admin_anita"), login("Support", "support_ravi"), login("Analyst", "analyst_kavya")]),
+    ("1. Sign in (by hand)", [
+        item("Arman signs in with his authenticator", "POST", "/api/login", body={"username": "arman", "code": "{{arman_code}}"},
+             tests=signed_in("admin", "Admin"), note="Set arman_code to the six digits on Arman's authenticator just before sending."),
+        temp_password("support"), temp_password("analyst"),
+        staff_login("support", "Support", "approval_code"), staff_login("analyst", "Analyst", "approval_code_2"),
+        item("A username alone gets nobody in", "POST", "/api/login", body={"username": "support"}, tests=[status(401)]),
+    ]),
+    ("2. Support's customers", [
+        item("Arman gives Support every open case", "POST", "/api/assignments/open-cases", "admin", {"username": "support"}, [
+            status(), check("open cases exist", "pm.expect(pm.response.json().open_cases).to.be.above(0);")],
+             note="Support sees only assigned customers. Each case stops counting by itself when it closes."),
+    ]),
     ("2. Scanner", [
         item("See what it tagged", "GET", "/api/catalog?backend={{database}}", "admin", tests=[
             status(), "const c = pm.response.json();",
@@ -102,11 +125,12 @@ FOLDERS = [
 
 collection = {
     "info": {"name": "Kavach: smart data masking (BFSI-01)",
-             "description": "Run the folders in order. `database` can be sqlite, postgres or mysql (cards columns need quotes in PostgreSQL).",
+             "description": "Run the folders in order. In folder 1, type the six digits on Arman's authenticator into arman_code, approval_code and approval_code_2 just before each request. `database` can be sqlite, postgres or mysql (cards columns need quotes in PostgreSQL).",
              "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
     "variable": [{"key": "base", "value": "http://127.0.0.1:8765"}, {"key": "database", "value": "sqlite"}]
-    + [{"key": k, "value": ""} for k in ("admin", "support", "analyst", "customer", "request")],
-    "item": [{"name": n, "item": items} for n, items in FOLDERS],
+    + [{"key": k, "value": ""} for k in ("arman_code", "approval_code", "approval_code_2", "support_password",
+                                        "analyst_password", "admin", "support", "analyst", "customer", "request")],
+    "item": [{"name": f"{i + 1}. {n.split('. ', 1)[1]}", "item": items} for i, (n, items) in enumerate(FOLDERS)],
 }
 OUT.parent.mkdir(exist_ok=True)
 OUT.write_text(json.dumps(collection, indent=2) + "\n", encoding="utf-8")

@@ -78,7 +78,7 @@ export default function Audit() {
           <ul>
             {risks.filter((r) => admin ? r.queries > 0 || r.score > 0 : true).map((r) => (
               <li key={r.username} data-level={r.level}>
-                <p className="odd__who"><Portrait user={d.users.find((u) => u.username === r.username)!} size={36} /><b>{r.display_name}</b><span>{r.level === "high" ? "Look now" : r.level === "watch" ? "Keep an eye" : "Fine"} <b>{r.score}</b></span></p>
+                <p className="odd__who"><Portrait user={d.users.find((u) => u.username === r.username) ?? { ...r, email: "" }} size={36} /><b>{r.display_name}</b><span>{r.level === "high" ? "Look now" : r.level === "watch" ? "Keep an eye" : "Fine"} <b>{r.score}</b></span></p>
                 <div className="odd__bar" role="meter" aria-label={`${r.display_name}, oddness`} aria-valuemin={0} aria-valuemax={100} aria-valuenow={r.score}><span style={{ width: `${Math.max(2, r.score)}%` }} /></div>
                 {r.reasons.length > 0 && <dl className="odd__why">{r.reasons.map((x, i) => <div key={i}><dt>{x.points} pts</dt><dd>{x.text}</dd></div>)}</dl>}
               </li>

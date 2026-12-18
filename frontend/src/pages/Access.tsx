@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState, type FormEvent } from "react";
-import { api, type Assignment, type Grant } from "../api";
+import { api, type Assignment, type Grant, type TempPassword } from "../api";
 import art from "../art/access.svg";
 import { message, useDesk } from "../desk";
 import { Broken, Btn, Empty, Icon, Looking, Notice, Stamp } from "../toon/bits";
@@ -48,7 +48,8 @@ export default function Access() {
       ) : (
         <ul className="glass">
           {list.map((g) => {
-            const person = d.users.find((u) => u.username === g.username)!;
+            // someone since removed from the staff file still has their requests on record
+            const person = d.users.find((u) => u.username === g.username) ?? { username: g.username, display_name: g.username, role: "Support" as const, email: "" };
             const who = person.display_name;
             return (
               <li key={g.id} data-status={g.status}>
@@ -86,65 +87,100 @@ export default function Access() {
   );
 }
 
-/** Who may sign in, and which customers Support may see outside demo mode. */
+const until = (ts: number) => new Date(ts * 1000).toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" });
+
+/** Temporary passwords for the desks, and which customers Support may see. */
 function Team() {
   const d = useDesk();
   const admin = d.user.role === "Admin";
+  const staff = d.users.filter((u) => u.role !== "Admin");
   const support = d.users.filter((u) => u.role === "Support");
   const [list, setList] = useState<Assignment[] | null>(null);
-  const [enforced, setEnforced] = useState(false);
+  const [keys, setKeys] = useState<TempPassword[]>([]);
   const [person, setPerson] = useState(support[0]?.username ?? "");
   const [kind, setKind] = useState<"customer_id" | "ticket_id">("customer_id");
   const [id, setId] = useState("");
-  const [invitee, setInvitee] = useState(d.users[0]?.username ?? "");
-  const [code, setCode] = useState<{ username: string; setup_code: string; minutes: number } | null>(null);
+  const [made, setMade] = useState<{ username: string; password: string; expires_at: number } | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const load = useCallback(() => api.assignments(d.user.username).then((a) => { setList(a.assignments); setEnforced(a.enforced); }).catch((e) => setError(message(e))), [d.user.username]);
+  const load = useCallback(async () => {
+    try {
+      const a = await api.assignments(d.user.username);
+      setList(a.assignments);
+      if (admin) setKeys(await api.passwords(d.user.username));
+    } catch (e) { setError(message(e)); }
+  }, [d.user.username, admin]);
   useEffect(() => { void load(); }, [load]);
-  const act = async (f: () => Promise<unknown>) => { try { setError(null); await f(); } catch (e) { setError(message(e)); } await load(); };
+  const act = async (f: () => Promise<unknown>) => { try { setError(null); setNote(null); await f(); } catch (e) { setError(message(e)); } await load(); };
   const add = (e: FormEvent) => { e.preventDefault(); void act(async () => { await api.assign(d.user.username, person, { [kind]: id.trim() }); setId(""); }); };
   const name = (u: string) => d.users.find((x) => x.username === u)?.display_name ?? u;
+  const cases = list?.filter((a) => a.ticket_id).length ?? 0;
 
   if (d.user.role === "Analyst" || !list) return null;
   if (!admin) {
     return (
       <Sheet className="team" label="Your customers">
         <h2>Your customers</h2>
-        <p>{enforced ? "You see only these customers, and the customers of these open cases. Ask an Admin to add one." : "Demo mode: Support sees every customer, so the three badges can be compared on the same rows. Outside demo mode you would see only the ones an Admin assigns to you."}</p>
-        {list.length > 0 && <ul className="team__list">{list.map((a) => <li key={a.id} style={{ ["--i" as string]: a.id % 12 }}><code>{a.customer_id ?? a.ticket_id}</code><span>{a.customer_id ? "customer" : "case, while it's open"}</span></li>)}</ul>}
+        <p>You see only these customers, and the customers of these cases while they are open. Ask the Admin to add one.</p>
+        {list.length > 0 ? <ul className="team__list">{list.slice(0, 40).map((a) => <li key={a.id} style={{ ["--i" as string]: a.id % 12 }}><code>{a.customer_id ?? a.ticket_id}</code><span>{a.customer_id ? "customer" : "case, while it's open"}</span></li>)}</ul>
+          : <p><b>None yet</b>, so every question comes back empty.</p>}
+        {list.length > 40 && <p className="fine">and {list.length - 40} more.</p>}
       </Sheet>
     );
   }
   return (
     <div className="team__two">
-      <Sheet className="team" label="Authenticators">
-        <h2>Set up someone's authenticator</h2>
-        <p>Make a one-time setup code and hand it over in person. They type it on the sign-in page, scan the QR code with their phone, and from then on sign in with the six digits it shows.</p>
-        <div className="team__row">
-          <select className="select" aria-label="Who it's for" value={invitee} onChange={(e) => { setInvitee(e.target.value); setCode(null); }}>{d.users.map((u) => <option key={u.username} value={u.username}>{u.display_name}, {u.role}</option>)}</select>
-          <Btn look="role" onClick={() => void act(async () => setCode(await api.invite(d.user.username, invitee)))}><Icon.lock /> Make a setup code</Btn>
-        </div>
-        {code && <p className="team__code" aria-live="polite"><code key={code.setup_code}>{code.setup_code}</code><span>for {name(code.username)}. Works once, for {code.minutes} minutes.</span></p>}
+      <Sheet className="team" label="Temporary passwords">
+        <h2>Temporary passwords</h2>
+        <p>For the {staff.map((u) => u.display_name).join(" and ")}. Each lasts {d.meta.temp_password_hours} hours, and every sign-in with it also needs the six digits on your authenticator at that moment. Making a new one, or taking one back, signs that person out at once.</p>
+        <ul className="team__list">
+          {staff.map((u, i) => {
+            const live = keys.find((k) => k.username === u.username);
+            return (
+              <li key={u.username} style={{ ["--i" as string]: i }}>
+                <span>{u.display_name}</span>
+                <span className="fine">{live ? `works until ${until(live.expires_at)}` : "no password"}</span>
+                <span className="team__buttons">
+                  <Btn look="role" onClick={() => void act(async () => setMade(await api.makePassword(d.user.username, u.username)))}><Icon.key /> {live ? "Make a new one" : "Make one"}</Btn>
+                  {live && <Btn look="quiet" onClick={() => void act(async () => { await api.takeBackPassword(d.user.username, u.username); setMade(null); })}>Take it back</Btn>}
+                </span>
+              </li>
+            );
+          })}
+        </ul>
+        {made && (
+          <p className="team__code" aria-live="polite">
+            <code key={made.password}>{made.password}</code>
+            <span>for <b>{made.username}</b>. Shown once: hand it over, then read them your authenticator's code when they sign in.</span>
+          </p>
+        )}
       </Sheet>
       <Sheet className="team" label="Assigned customers">
         <h2>Who Support may see</h2>
-        <p>{enforced ? "Support sees only the customers listed here, and the customers of open cases listed here. Nothing else, in any query." : "Demo mode is on, so Support sees every customer. Outside demo mode, only what is listed here."}</p>
+        <p>Support sees only the customers listed here, and the customers of cases listed here while those are open. Nothing else, in any question or total.</p>
+        <div className="team__row">
+          <Btn look="role" onClick={() => void act(async () => { const r = await api.assignOpenCases(d.user.username, person); setNote(r.assigned ? `${r.assigned} open cases handed over.` : `All ${r.open_cases} open cases were already there.`); })}>Give {name(person).split(" ")[0]} every open case</Btn>
+          {note && <span className="fine" aria-live="polite">{note}</span>}
+        </div>
         <form className="team__row" onSubmit={add}>
           <select className="select" aria-label="Support person" value={person} onChange={(e) => setPerson(e.target.value)}>{support.map((u) => <option key={u.username} value={u.username}>{u.display_name}</option>)}</select>
-          <select className="select" aria-label="What to assign" value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}><option value="customer_id">Customer</option><option value="ticket_id">Open case</option></select>
+          <select className="select" aria-label="What to assign" value={kind} onChange={(e) => setKind(e.target.value as typeof kind)}><option value="customer_id">Customer</option><option value="ticket_id">Case</option></select>
           <input className="input input--mono" aria-label={kind === "customer_id" ? "Customer ID" : "Case ID"} placeholder={kind === "customer_id" ? "CIF-..." : "Ticket ID"} value={id} onChange={(e) => setId(e.target.value)} />
           <Btn type="submit" look="role" disabled={!id.trim()}>Assign</Btn>
         </form>
         {error && <Notice level="block" title="Not done">{error}</Notice>}
         {list.length > 0 && (
-          <ul className="team__list">
-            {list.map((a) => (
-              <li key={a.id} style={{ ["--i" as string]: a.id % 12 }}>
-                <span>{name(a.username)}</span><code>{a.customer_id ?? a.ticket_id}</code><span>{a.customer_id ? "customer" : "case"}</span>
-                <Btn look="quiet" onClick={() => void act(() => api.unassign(d.user.username, a.id))}>Remove</Btn>
-              </li>
-            ))}
-          </ul>
+          <>
+            <p className="fine">{list.length - cases} customers and {cases} cases assigned.</p>
+            <ul className="team__list">
+              {list.filter((a) => a.customer_id).concat(list.filter((a) => a.ticket_id).slice(0, 8)).map((a) => (
+                <li key={a.id} style={{ ["--i" as string]: a.id % 12 }}>
+                  <span>{name(a.username)}</span><code>{a.customer_id ?? a.ticket_id}</code><span>{a.customer_id ? "customer" : "case"}</span>
+                  <Btn look="quiet" onClick={() => void act(() => api.unassign(d.user.username, a.id))}>Remove</Btn>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
       </Sheet>
     </div>

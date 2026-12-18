@@ -90,3 +90,18 @@
   .code__box { width: 40px; height: 52px; font-size: 26px; }
   .cloth__ui { bottom: 18px; flex-direction: column; gap: 6px; padding: 10px 14px; border-radius: 22px; white-space: normal; text-align: center; }
 }
+
+/* ---------------------------------------------------------------- Admin, or a temporary password */
+.desk__mode { display: grid; grid-template-columns: 1fr 1fr; padding: 4px; margin: -4px -6px 2px; border: 2.5px solid var(--ink); border-radius: 14px; background: #f2eff9; }
+.desk__mode button { display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 40px; padding: 4px 10px; border: 0; border-radius: 10px; background: none; color: var(--ink); font: 700 15px / 1.2 var(--sans); cursor: pointer; }
+.desk__mode button .icon { width: 18px; height: 18px; }
+.desk__mode button:hover { background: #e4def3; }
+.desk__mode button[aria-pressed="true"] { background: var(--sun); box-shadow: 0 0 0 2.5px var(--ink); }
+.here { display: flex; align-items: center; gap: 8px 10px; flex-wrap: wrap; margin-top: 18px; padding: 10px 14px; border: 2.5px solid var(--ink); border-radius: 16px; background: #fff; font-weight: 600; width: min(480px, 100%); }
+.here > span { flex-basis: 100%; }
+.crew__add { display: flex; align-items: center; gap: 8px; padding: 3px 12px 3px 6px; border: 2.5px dashed #8b80b8; border-radius: 99px; background: none; color: #fff; cursor: pointer; }
+.crew__add .icon { width: 30px; height: 30px; padding: 5px; border: 2px solid #8b80b8; border-radius: 50%; }
+.crew__add span { display: grid; font-size: 13px; line-height: 16px; color: #d6d0ea; text-align: left; }
+.crew__add b { font-size: 15px; line-height: 18px; color: #fff; }
+.crew__add:hover { background: #3a2d66; border-color: #fff; }
+.team__buttons { display: flex; gap: 8px; margin-left: auto; flex-wrap: wrap; }

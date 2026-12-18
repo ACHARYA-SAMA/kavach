@@ -14,7 +14,7 @@ from .exitcheck import ExitCheck
 from .lineage import Analysis, Output, QueryRejected, analyze
 from .masking import CLEAR, REDACT, SCRUB, STRICTNESS, Masker
 from .risk import Reidentification
-from .scope import ROLES as SCOPED_ROLES, Scope
+from . import scope as scoping
 from .store import Store
 
 IDENTIFYING = {PII_HIGH, PII_MEDIUM, PSEUDO}
@@ -102,15 +102,15 @@ class MaskingEngine:
         self._keys: dict[tuple[str, str], list[str]] = {}
 
     # ------------------------------------------------------------ who may see which customers
-    def scope(self, user: dict, backend: connectors.Backend, catalog: dict) -> Scope | None:
-        """None means whole tables: Admins and Analysts always, everybody in demo mode."""
-        if settings.DEMO or user["role"] not in SCOPED_ROLES:
+    def scope(self, user: dict, backend: connectors.Backend, catalog: dict) -> scoping.Scope | None:
+        """None means whole tables, for Admins and Analysts. Support reads assigned customers only."""
+        if user["role"] not in scoping.ROLES:
             return None
         mine = self.store.assignments(user["username"])
 
         def keys_of(t: str) -> list[str]:
             return self._keys.setdefault((backend.key, t), backend.keys(t))
-        return Scope(backend.dialect, catalog, keys_of, [a["customer_id"] for a in mine if a["customer_id"]],
+        return scoping.Scope(backend.dialect, catalog, keys_of, [a["customer_id"] for a in mine if a["customer_id"]],
                      [a["ticket_id"] for a in mine if a["ticket_id"]])
 
     def clean(self, text: str, backend: connectors.Backend) -> str:

@@ -1,8 +1,10 @@
-"""Who is asking. The role always comes from the server-side user record (users.csv), never from the client.
+"""Who is asking. The role always comes from the server's staff file (data/staff.csv), never from the client.
 
-Two ways in. Demo mode (KAVACH_DEMO=1, synthetic data on a laptop) lets anyone wear any of the nine sample badges by
-name. Outside demo mode the only way in is a six-digit code from an authenticator app (RFC 6238 TOTP), set up with a
-one-time setup code an operator issues: `kavach enroll <username>`. Nobody enrolled means nobody gets in."""
+Two ways in, and no other:
+- Admins sign in with a six-digit code from an authenticator app (RFC 6238 TOTP), set up once with a one-time setup code
+  that someone with access to the server makes: `kavach enroll <username>`. Nobody enrolled means nobody gets in.
+- Everyone else signs in with a temporary password an Admin made for them (it lasts 12 hours) and, each time, the code
+  showing on an Admin's authenticator at that moment. So every sign-in that isn't an Admin's is approved by one."""
 from __future__ import annotations
 
 import base64
@@ -25,6 +27,7 @@ ISSUER = "Kavach"
 STEP_S = 30
 SETUP_MINUTES = 15
 TRIES, TRIES_WINDOW_S = 5, 300
+_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"      # no 0/O, 1/I/L: read out loud and typed by hand
 
 
 @lru_cache(maxsize=1)
@@ -40,13 +43,16 @@ def _sign(payload: str) -> str:
     return base64.urlsafe_b64encode(mac).decode().rstrip("=")
 
 
-def issue(username: str, how: str) -> str:
-    """how is 'demo' or 'totp'. A demo token stops working the moment the server leaves demo mode."""
-    payload = f"{username}.{int(time.time()) + settings.TOKEN_TTL_S}.{how}"
+def issue(username: str, how: str, until: float | None = None) -> str:
+    """how is 'totp' (an Admin's authenticator) or 'pw-<n>' (temporary password number n). A session never outlives
+    the password it was opened with."""
+    exp = int(min(until or float("inf"), time.time() + settings.TOKEN_TTL_S))
+    payload = f"{username}.{exp}.{how}"
     return f"{payload}.{_sign(payload)}"
 
 
 def verify(token: str | None) -> dict[str, Any] | None:
+    """The user, with 'via' saying how they signed in. The caller checks a password session is still live."""
     if not token:
         return None
     try:
@@ -56,9 +62,10 @@ def verify(token: str | None) -> dict[str, Any] | None:
         return None
     if not hmac.compare_digest(sig, _sign(f"{username}.{exp}.{how}")) or not alive:
         return None
-    if how != "totp" and not (how == "demo" and settings.DEMO):
+    if how != "totp" and not (how.startswith("pw-") and how[3:].isdigit()):
         return None
-    return users().get(username)
+    user = users().get(username)
+    return {**user, "via": how} if user else None
 
 
 # ---------------------------------------------------------------- one-time codes (RFC 6238)
@@ -100,14 +107,29 @@ def unseal(blob: bytes | None) -> str | None:
         return None
 
 
+def _readable(n: int) -> str:
+    raw = "".join(secrets.choice(_ALPHABET) for _ in range(n))
+    return "-".join(raw[i:i + 4] for i in range(0, n, 4))
+
+
 def new_setup_code() -> str:
-    raw = base64.b32encode(secrets.token_bytes(10)).decode()[:12]
-    return "-".join(raw[i:i + 4] for i in range(0, 12, 4))
+    return _readable(12)
 
 
 def setup_digest(code: str) -> str:
     norm = "".join(code.upper().split()).replace("-", "")
     return hmac.new(settings.SECRET, f"setup|{norm}".encode(), hashlib.sha256).hexdigest()
+
+
+# ---------------------------------------------------------------- temporary passwords
+def new_password() -> str:
+    """Twelve characters from 31, about 59 bits: plenty for something that lasts 12 hours and needs an Admin's code too."""
+    return _readable(12)
+
+
+def password_digest(password: str, salt: bytes) -> bytes:
+    norm = "".join(password.upper().split()).replace("-", "")
+    return hashlib.scrypt(norm.encode(), salt=salt, n=2 ** 14, r=8, p=1, dklen=32)
 
 
 # ---------------------------------------------------------------- slowing down guessing

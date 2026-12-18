@@ -55,6 +55,6 @@ jobs:
       - run: docker build -t kavach:ci .
       - name: Start it and run the Postman collection against it
         run: |
-          docker run -d --name kavach -p 8765:8765 -e KAVACH_SECRET=ci-only-not-a-secret -e KAVACH_BACKENDS=sqlite -e KAVACH_DEMO=1 kavach:ci
+          docker run -d --name kavach -p 8765:8765 -e KAVACH_SECRET=ci-only-not-a-secret -e KAVACH_BACKENDS=sqlite kavach:ci
           for i in $(seq 1 30); do curl -fs localhost:8765/api/health && break; sleep 1; done
-          node scripts/run_postman.mjs http://127.0.0.1:8765
+          KAVACH_SECRET=ci-only-not-a-secret node scripts/run_postman.mjs http://127.0.0.1:8765

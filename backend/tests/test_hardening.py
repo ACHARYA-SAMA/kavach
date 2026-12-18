@@ -1,13 +1,14 @@
-"""Sign-in outside demo mode, tokens kept out of addresses, an audit trail without values, and Support limited to the
-customers assigned to them. Every value here is synthetic."""
+"""Sign-in (an Admin's authenticator; temporary passwords approved by an Admin's code), tokens kept out of addresses, an
+audit trail without values, and Support limited to the customers assigned to them. Every value here is synthetic."""
 import base64
+import csv
 import json
 import time
 
 import pytest
-from test_kavach import ADMIN, SUPPORT, client, run, view
+from test_kavach import ADMIN, SUPPORT, client, run, token, view
 
-from kavach import api, auth, connectors, settings, trail
+from kavach import api, auth, connectors, scope, settings, trail
 from kavach.lineage import QueryRejected
 from kavach.scope import Scope
 
@@ -41,21 +42,44 @@ def login(username: str, code: str):
     return client.post("/api/login", json={"username": username, "code": code})
 
 
-(ANITA, _), (RAVI, _) = enrol("admin_anita"), enrol("support_ravi")
+ANITA, ANITA_KEY = enrol("admin_anita")
+RAVI = token("support_ravi")
+
+
+def approval() -> str:
+    """The code on Anita's authenticator now. Each code approves one sign-in, so tests that need several in one
+    30-second window start her approvals afresh; test_an_approval_code_works_once checks the rule itself."""
+    api.store._db.execute("UPDATE totp SET approval_step=0 WHERE username='admin_anita'")
+    return auth.code_at(ANITA_KEY, int(time.time() // auth.STEP_S))
+
+
+def password_for(username: str) -> str:
+    r = client.post("/api/passwords", headers=ANITA, json={"username": username})
+    assert r.status_code == 200, r.text
+    return r.json()["password"]
+
+
+def staff_login(username: str, password: str, code: str | None = None):
+    return client.post("/api/login", json={"username": username, "password": password, "approval": code or approval()})
+
+
+def badge(r) -> dict:
+    assert r.status_code == 200, r.text
+    return {"Authorization": "Bearer " + r.json()["token"]}
 
 
 @pytest.fixture
-def real(monkeypatch):
-    """Demo mode off, nothing assigned, an empty audit trail."""
-    monkeypatch.setattr(settings, "DEMO", False)
-    api.store.reset_demo()
+def scoped(monkeypatch):
+    """Support limited to assigned customers (conftest lifts it for the masking tests), nothing assigned, an empty trail."""
+    monkeypatch.setattr(scope, "ROLES", {"Support"})
+    api.store.start_over()
     for a in api.store.assignments():
         api.store.unassign(a["id"])
 
 
 @pytest.fixture
 def clean():
-    api.store.reset_demo()
+    api.store.start_over()
 
 
 # ---------------------------------------------------------------- one-time codes
@@ -66,28 +90,30 @@ def test_codes_match_the_rfc_6238_test_vectors():
 
 
 def test_the_qr_code_holds_an_authenticator_link():
-    s = client.post("/api/totp/setup", json={"username": "analyst_kavya"}).json()     # demo mode: no setup code
-    assert s["link"].startswith("otpauth://totp/Kavach:analyst_kavya?secret=" + s["secret"])
+    s = client.post("/api/totp/setup", json={"username": "admin_meera", "setup_code": setup_code("admin_meera")}).json()
+    assert s["link"].startswith("otpauth://totp/Kavach:admin_meera?secret=" + s["secret"])
     assert len(s["qr"]) == len(s["qr"][0]) >= 21 and set("".join(s["qr"])) == {"0", "1"}
-    assert auth.unseal(api.store.totp("analyst_kavya")["pending"]) == s["secret"]
-    assert s["secret"].encode() not in api.store.totp("analyst_kavya")["pending"]      # stored encrypted
+    assert auth.unseal(api.store.totp("admin_meera")["pending"]) == s["secret"]
+    assert s["secret"].encode() not in api.store.totp("admin_meera")["pending"]      # stored encrypted
 
 
-# ---------------------------------------------------------------- demo mode and real sign-in
-def test_outside_demo_mode_a_username_is_not_enough(real):
-    assert client.post("/api/login", json={"username": "admin_anita"}).status_code == 401
-    assert client.get("/api/me", headers=ADMIN).status_code == 401           # a demo badge stops working at once
-    assert client.get("/api/users").status_code == 401
-    assert client.get("/api/users", headers=ANITA).status_code == 200
-    assert client.get("/api/meta").json()["demo"] is False
+def test_the_staff_file_is_one_admin_and_two_desks():
+    with open(settings.DATA_DIR / "staff.csv", newline="", encoding="utf-8") as f:
+        assert [(r["username"], r["role"]) for r in csv.DictReader(f)] == [("arman", "Admin"), ("support", "Support"),
+                                                                            ("analyst", "Analyst")]
 
 
-def test_demo_mode_still_hands_out_badges_by_name():
-    assert client.post("/api/login", json={"username": "support_neha"}).status_code == 200
-    assert client.get("/api/meta").json()["demo"] is True and len(client.get("/api/users").json()) == 9
+# ---------------------------------------------------------------- signing in
+def test_a_username_alone_never_signs_anyone_in():
+    for name in ("admin_anita", "support_ravi", "analyst_kavya"):
+        assert client.post("/api/login", json={"username": name}).status_code == 401
+    assert client.get("/api/users").status_code == 401 and client.get("/api/users", headers=ANITA).status_code == 200
+    assert client.get("/api/me", headers={"Authorization": "Bearer " + auth.issue("admin_anita", "demo")}).status_code == 401
+    assert client.post("/api/demo/reset", headers=ANITA).status_code in (404, 405)       # nothing can wipe the trail
+    assert "demo" not in client.get("/api/meta").json()
 
 
-def test_an_authenticator_signs_in_once_per_code_and_the_server_decides_the_role(real):
+def test_an_authenticator_signs_in_once_per_code_and_the_server_decides_the_role():
     h, secret = enrol("admin_farhan")
     assert client.get("/api/me", headers=h).json()["role"] == "Admin"
     step = int(time.time() // auth.STEP_S)
@@ -96,40 +122,78 @@ def test_an_authenticator_signs_in_once_per_code_and_the_server_decides_the_role
     assert r.status_code == 200 and r.json()["user"]["role"] == "Admin"
     assert login("admin_farhan", auth.code_at(secret, step + 1)).status_code == 401       # no replay
     assert login("admin_meera", "123456").status_code == 401                              # never enrolled: no way in
+    auth.forgive("admin_farhan")
+    auth.forgive("admin_meera")
 
 
-def test_setting_up_needs_a_one_time_code_for_that_person(real):
-    assert client.post("/api/totp/setup", json={"username": "support_joseph"}).status_code == 403
-    assert client.post("/api/totp/setup", json={"username": "support_joseph", "setup_code": "AAAA-BBBB-CCCC"}).status_code == 403
-    code = setup_code("support_joseph")
-    assert client.post("/api/totp/setup", json={"username": "support_neha", "setup_code": code}).status_code == 403
-    s = client.post("/api/totp/setup", json={"username": "support_joseph", "setup_code": code}).json()
+def test_only_admins_set_up_an_authenticator_and_only_with_a_one_time_code():
+    assert client.post("/api/totp/setup", json={"username": "support_joseph", "setup_code": setup_code("support_joseph")}).status_code == 403
+    assert client.post("/api/totp/setup", json={"username": "admin_meera"}).status_code == 403
+    assert client.post("/api/totp/setup", json={"username": "admin_meera", "setup_code": "AAAA-BBBB-CCCC"}).status_code == 403
+    auth.forgive("admin_meera")
+    code = setup_code("admin_meera")
+    assert client.post("/api/totp/setup", json={"username": "admin_farhan", "setup_code": code}).status_code == 403
+    s = client.post("/api/totp/setup", json={"username": "admin_meera", "setup_code": code}).json()
     now = auth.code_at(s["secret"], int(time.time() // auth.STEP_S))
-    assert client.post("/api/totp/confirm", json={"username": "support_joseph", "setup_code": code, "code": now}).status_code == 200
-    assert client.post("/api/totp/setup", json={"username": "support_joseph", "setup_code": code}).status_code == 403  # used up
-    auth.forgive("support_joseph")
+    assert client.post("/api/totp/confirm", json={"username": "admin_meera", "setup_code": code, "code": now}).status_code == 200
+    assert client.post("/api/totp/setup", json={"username": "admin_meera", "setup_code": code}).status_code == 403  # used up
+    for name in ("support_joseph", "admin_meera", "admin_farhan"):
+        auth.forgive(name)
 
 
-def test_wrong_codes_lock_the_username_for_a_while(real):
+def test_wrong_codes_lock_the_username_for_a_while():
     for _ in range(auth.TRIES):
         assert login("analyst_hetal", "000000").status_code == 401
     assert login("analyst_hetal", "000000").status_code == 429
     auth.forgive("analyst_hetal")
 
 
-def test_an_authenticator_set_up_in_demo_mode_is_useless_outside_it(monkeypatch):
-    s = client.post("/api/totp/setup", json={"username": "analyst_arnab"}).json()
-    step = int(time.time() // auth.STEP_S)
-    r = client.post("/api/totp/confirm", json={"username": "analyst_arnab", "code": auth.code_at(s["secret"], step)})
-    demo_badge = {"Authorization": "Bearer " + r.json()["token"]}
-    monkeypatch.setattr(settings, "DEMO", False)
-    assert client.get("/api/me", headers=demo_badge).status_code == 401
-    assert login("analyst_arnab", auth.code_at(s["secret"], step + 1)).status_code == 401
-    auth.forgive("analyst_arnab")
+def test_a_temporary_password_needs_the_admins_code_at_every_sign_in(clean):
+    assert client.post("/api/passwords", headers=SUPPORT, json={"username": "support_neha"}).status_code == 403
+    assert client.post("/api/passwords", headers=ANITA, json={"username": "admin_farhan"}).status_code == 400
+    made = client.post("/api/passwords", headers=ANITA, json={"username": "support_neha"}).json()
+    assert abs(made["expires_at"] - time.time() - settings.TEMP_PASSWORD_HOURS * 3600) < 60
+    pw = made["password"]
+    assert client.post("/api/login", json={"username": "support_neha", "password": pw}).status_code == 401
+    assert staff_login("support_neha", pw, "000000").status_code == 401
+    assert staff_login("support_neha", "WRONG-PASS-WORD").status_code == 401
+    auth.forgive("support_neha")
+    r = staff_login("support_neha", pw.lower().replace("-", " "))                           # forgiving about typing
+    assert r.json()["user"]["role"] == "Support" and client.get("/api/me", headers=badge(r)).status_code == 200
+    listed = [p for p in client.get("/api/passwords", headers=ANITA).json() if p["username"] == "support_neha"]
+    assert len(listed) == 1 and set(listed[0]) == {"username", "expires_at", "issued_by", "issued_at"}
+    trail_text = json.dumps(client.get("/api/audit", headers=ANITA).json())
+    assert "approved by admin_anita" in trail_text and "made a temporary password for support_neha" in trail_text
+    assert pw not in trail_text and pw not in json.dumps(api.store.passwords())
 
 
-def test_resetting_the_audit_trail_is_demo_only(real):
-    assert client.post("/api/demo/reset", headers=ANITA).status_code == 403
+def test_an_approval_code_works_once():
+    pw = password_for("analyst_kavya")
+    code = approval()
+    assert staff_login("analyst_kavya", pw, code).status_code == 200
+    assert staff_login("analyst_kavya", pw, code).status_code == 401
+    auth.forgive("analyst_kavya")
+
+
+def test_taking_back_or_replacing_a_password_ends_its_sessions_at_once():
+    first = badge(staff_login("analyst_arnab", password_for("analyst_arnab")))
+    assert client.get("/api/me", headers=first).status_code == 200
+    second = badge(staff_login("analyst_arnab", password_for("analyst_arnab")))      # a new password replaces the old
+    assert client.get("/api/me", headers=first).status_code == 401
+    assert client.get("/api/me", headers=second).status_code == 200
+    assert client.delete("/api/passwords/analyst_arnab", headers=ANITA).status_code == 200
+    assert client.get("/api/me", headers=second).status_code == 401
+    assert client.delete("/api/passwords/analyst_arnab", headers=ANITA).status_code == 404
+
+
+def test_a_temporary_password_runs_out_after_12_hours(monkeypatch):
+    pw = password_for("analyst_hetal")
+    h = badge(staff_login("analyst_hetal", pw))
+    later = time.time() + settings.TEMP_PASSWORD_HOURS * 3600 + 5
+    monkeypatch.setattr(time, "time", lambda: later)
+    assert client.get("/api/me", headers=h).status_code == 401
+    assert staff_login("analyst_hetal", pw).status_code == 401
+    auth.forgive("analyst_hetal")
 
 
 # ---------------------------------------------------------------- no tokens in addresses
@@ -233,7 +297,7 @@ def seen(sql: str, backend: str, col: int = 0, h: dict = RAVI) -> set:
 
 
 @pytest.mark.parametrize("backend", EVERY_DB)
-def test_support_sees_only_assigned_customers_through_joins_subqueries_and_ctes(real, backend):
+def test_support_sees_only_assigned_customers_through_joins_subqueries_and_ctes(scoped, backend):
     me = SIX[0]
     assign(me)
     payments = {r[0] for r in SQLITE.run(f"SELECT t.txn_id FROM transactions t JOIN accounts a ON a.account_no = "
@@ -251,7 +315,7 @@ def test_support_sees_only_assigned_customers_through_joins_subqueries_and_ctes(
 
 
 @pytest.mark.parametrize("backend", EVERY_DB)
-def test_support_totals_count_assigned_customers_only(real, backend):
+def test_support_totals_count_assigned_customers_only(scoped, backend):
     for c in SIX:
         assign(c)
     count = lambda h: view(client.post("/api/query", headers=h, json={"backend": backend, "sql": "SELECT COUNT(*) FROM customers"}).json())["rows"]
@@ -259,7 +323,7 @@ def test_support_totals_count_assigned_customers_only(real, backend):
 
 
 @pytest.mark.parametrize("backend", EVERY_DB)
-def test_an_open_case_shows_its_customer_and_a_closed_one_does_not(real, backend):
+def test_an_open_case_shows_its_customer_and_a_closed_one_does_not(scoped, backend):
     open_case, open_customer = pick("SELECT ticket_id, customer_id FROM support_tickets WHERE status = 'OPEN' ORDER BY ticket_id")[0]
     closed_case, _ = pick("SELECT ticket_id, customer_id FROM support_tickets WHERE status = 'CLOSED' AND customer_id NOT IN "
                           "(SELECT customer_id FROM support_tickets WHERE status IN ('OPEN', 'IN PROGRESS') AND customer_id IS NOT NULL) "
@@ -269,16 +333,20 @@ def test_an_open_case_shows_its_customer_and_a_closed_one_does_not(real, backend
     assert seen("SELECT customer_id FROM customers", backend) == {open_customer}
 
 
-def test_nothing_assigned_means_nothing_shown(real):
+def test_nothing_assigned_means_nothing_shown(scoped):
     assert seen("SELECT customer_id FROM customers", "sqlite") == set()
     assert client.get("/api/assignments", headers=RAVI).json() == {"enforced": True, "roles": ["Support"], "assignments": []}
 
 
-def test_demo_mode_keeps_whole_tables_for_the_three_badge_demo():
-    assert len(seen("SELECT customer_id FROM customers", "sqlite", h=SUPPORT)) == 500
+def test_open_cases_can_be_handed_to_support_in_one_go(scoped):
+    open_now = {r[0] for r in SQLITE.run("SELECT customer_id FROM support_tickets WHERE status IN ('OPEN', 'IN PROGRESS')", 1000)[1]}
+    r = client.post("/api/assignments/open-cases", headers=ANITA, json={"username": "support_ravi"}).json()
+    assert r["assigned"] == r["open_cases"] > 0
+    assert client.post("/api/assignments/open-cases", headers=ANITA, json={"username": "support_ravi"}).json()["assigned"] == 0
+    assert seen("SELECT customer_id FROM customers", "sqlite") == open_now - {None}
 
 
-def test_break_glass_is_limited_to_assigned_customers_at_asking_and_at_showing(real):
+def test_break_glass_is_limited_to_assigned_customers_at_asking_and_at_showing(scoped):
     mine, theirs = SIX[0], SIX[1]
     assign(mine)
     ask = lambda cid: client.post("/api/breakglass", headers=RAVI, json={
@@ -302,7 +370,7 @@ def test_a_table_that_cannot_be_tied_to_a_customer_is_refused_not_shown_whole():
     assert e.value.code == "OUT_OF_SCOPE"
 
 
-def test_only_support_can_be_assigned_and_only_to_real_customers(real):
+def test_only_support_can_be_assigned_and_only_to_real_customers(scoped):
     post = lambda **b: client.post("/api/assignments", headers=ANITA, json=b).status_code
     assert post(username="analyst_kavya", customer_id=SIX[0]) == 400
     assert post(username="support_ravi", customer_id="CIF-NOBODY") == 404

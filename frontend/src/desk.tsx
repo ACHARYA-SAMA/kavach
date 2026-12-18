@@ -43,7 +43,7 @@ interface Desk {
   running: boolean;
   error: string | null;
   run: (over?: { how?: How; text?: string; as?: User }) => Promise<void>;
-  play: (scenario: string, how?: How, as?: User) => Promise<void>;
+  play: (scenario: string, how?: How) => Promise<void>;
   refreshBackends: () => void;
 }
 
@@ -70,10 +70,9 @@ const saved = (k: string) => localStorage.getItem(`kavach.${k}`);
 const save = (k: string, v: string) => localStorage.setItem(`kavach.${k}`, v);
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function DeskProvider({ users, meta, first, onSignOut, children }: {
-  users: User[]; meta: Meta; first: User; onSignOut: () => void; children: ReactNode;
+export function DeskProvider({ users, meta, user, onWear, onSignOut, children }: {
+  users: User[]; meta: Meta; user: User; onWear: (u: User) => void; onSignOut: () => void; children: ReactNode;
 }) {
-  const [user, setUser] = useState(first);
   const [page, setPage] = useState<PageId>(pageFromHash);
   const [backends, setBackends] = useState<BackendStatus[]>([]);
   const [backend, pickBackend] = useState(() => saved("backend") || "sqlite");
@@ -111,10 +110,8 @@ export function DeskProvider({ users, meta, first, onSignOut, children }: {
     setRunning(true);
     setError(null);
     try {
-      // in demo mode the comparison is fetched once as an Admin whatever badge is worn; otherwise only Admins compare
-      const lead = meta.demo ? admin : who;
-      if (mode === "compare") await api.ensure(lead.username);
-      const r = mode === "compare" ? await api.compare(lead.username, where, text, limit, purpose) : await api.query(who.username, where, text, limit, purpose);
+      // only an Admin compares: the answer is fetched once, as them, then masked for every role
+      const r = mode === "compare" ? await api.compare(who.username, where, text, limit, purpose) : await api.query(who.username, where, text, limit, purpose);
       if (mine !== turn.current) return;
       setHow(mode);
       setResult(r);
@@ -129,12 +126,10 @@ export function DeskProvider({ users, meta, first, onSignOut, children }: {
     users, user, admin, meta, page, backends, backend, schema, sql, scenario, limit, setLimit, how, result, running, error, refreshBackends,
     purpose: purposes[user.role],
     wear: async (u, from) => {
-      await api.ensure(u.username);
-      save("user", u.username);
-      flood(from, () => setUser(u));
+      flood(from, () => onWear(u));
       if (result) await ask(u, backend, sql, "single", purposes[u.role]);
     },
-    signOut: () => { localStorage.removeItem("kavach.user"); onSignOut(); },
+    signOut: onSignOut,
     go: (p) => { location.hash = p; setPage(p); window.scrollTo({ top: 0 }); },
     setBackend: (k) => {
       pickBackend(k);
@@ -153,14 +148,12 @@ export function DeskProvider({ users, meta, first, onSignOut, children }: {
       const who = over.as ?? user;
       await ask(who, backend, over.text ?? sql, over.how ?? "single", purposes[who.role]);
     },
-    play: async (id, mode = "single", as) => {
+    play: async (id, mode = "single") => {
       const text = SCENARIOS.find((s) => s.id === id)!.sql(backend);
-      const who = as ?? user;
-      if (as && as.username !== user.username) { await api.ensure(as.username); save("user", as.username); setUser(as); }
       writeSql(text);
       save("sql", text);
       setScenario(id);
-      await ask(who, backend, text, mode, purposes[who.role]);
+      await ask(user, backend, text, mode, purposes[user.role]);
     },
   };
   return <Ctx.Provider value={desk}>{children}</Ctx.Provider>;

@@ -51,4 +51,4 @@ The original text is still in the state file until an operator cleans it up.
 4. Run `kavach audit-clean` again: it should report 0 and 0.
 5. Start Kavach. Destroy the copy from step 1 on the date you set.
 
-"Reset the demo" deletes the whole audit trail, so it only works in demo mode, on synthetic data.
+Nothing in the console or the API can wipe the audit trail.

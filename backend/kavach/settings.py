@@ -9,7 +9,8 @@ ROOT = Path(os.environ.get("KAVACH_ROOT", Path(__file__).resolve().parents[2]))
 DATA_DIR = Path(os.environ.get("KAVACH_DATA_DIR", ROOT / "data"))
 STATE_DIR = Path(os.environ.get("KAVACH_STATE_DIR", ROOT / "backend" / "state"))
 STATIC_DIR = Path(os.environ.get("KAVACH_STATIC_DIR", ROOT / "frontend" / "dist"))
-USERS_CSV = Path(os.environ.get("KAVACH_USERS_CSV", DATA_DIR / "users.csv"))
+# who works here: one Admin who signs in with an authenticator, and the desks that get temporary passwords from them
+USERS_CSV = Path(os.environ.get("KAVACH_USERS_CSV", DATA_DIR / "staff.csv"))
 
 SQLITE_PATH = Path(os.environ.get("KAVACH_SQLITE_PATH", DATA_DIR / "saffron_bank.db"))
 BACKEND_URLS = {
@@ -25,9 +26,7 @@ MAX_ROWS = int(os.environ.get("KAVACH_MAX_ROWS", "500"))
 STATEMENT_TIMEOUT_MS = int(os.environ.get("KAVACH_STATEMENT_TIMEOUT_MS", "8000"))
 SAMPLE_ROWS = int(os.environ.get("KAVACH_SAMPLE_ROWS", "600"))
 TOKEN_TTL_S = 12 * 3600
-# Demo mode: anyone can wear any of the nine sample badges by name, and Support sees every customer. Only for the
-# synthetic data on a laptop. Off unless set: outside demo mode the only way in is an authenticator code.
-DEMO = os.environ.get("KAVACH_DEMO", "").strip().lower() in ("1", "true", "yes", "on")
+TEMP_PASSWORD_HOURS = 12
 
 
 def _load_secret() -> bytes:

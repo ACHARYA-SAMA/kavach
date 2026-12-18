@@ -16,6 +16,8 @@ export const Icon = {
   warn: draw(<><path d="M12 3.500l9.500 16.500h-19z" /><path d="M12 10v4M12 16.800v.200" /></>),
   info: draw(<><circle cx="12" cy="12" r="9" /><path d="M12 11v5.500M12 7.500v.200" /></>),
   tick: draw(<path d="M4.500 12.500l5 5.500 10 -12" />),
+  plus: draw(<path d="M12 5v14M5 12h14" />),
+  key: draw(<><circle cx="8" cy="15" r="4.500" /><path d="M11.200 11.800l8.300 -8.300M16.500 6.500l2.500 2.500M14 9l2 2" /></>),
   cross: draw(<path d="M5.500 5.500l13 13M18.500 5.500l-13 13" />),
   clock: draw(<><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3.500 2.500" /></>),
   page: draw(<><path d="M6 3.500h8.500l4 4v13h-12.500z" /><path d="M9 12h6M9 16h4" /></>),

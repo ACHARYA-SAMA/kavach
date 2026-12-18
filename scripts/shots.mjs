@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { mint, openCases, STAFF } from "./session.mjs";
 
 const [outDir, planFile] = process.argv.slice(2);
 const AUDIT = readFileSync(new URL("audit.js", import.meta.url), "utf8");
@@ -55,14 +56,15 @@ const run = async (js) => {
 await send("Page.enable");
 await send("Runtime.enable");
 
-const users = { Admin: "admin_anita", Support: "support_ravi", Analyst: "analyst_kavya" };
+const users = STAFF;
+await openCases(BASE);
 for (const s of JSON.parse(readFileSync(planFile, "utf8"))) {
   await send("Emulation.setDeviceMetricsOverride", { width: s.width ?? 1440, height: s.height ?? 900, deviceScaleFactor: 1, mobile: (s.width ?? 1440) < 600 });
   await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: s.reduced ? "reduce" : "no-preference" }] });
   await send("Page.navigate", { url: BASE + "/" });
   await sleep(900);
   if (s.role) {
-    await run(`const u=${JSON.stringify(users[s.role])};localStorage.clear();const r=await (await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({username:u})})).json();localStorage.setItem('kavach.tokens',JSON.stringify({[u]:r.token}));localStorage.setItem('kavach.user',u);${s.storage ? `Object.entries(${JSON.stringify(s.storage)}).forEach(([k,v])=>localStorage.setItem(k,v));` : ""}`);
+    await run(`const u=${JSON.stringify(users[s.role])};localStorage.clear();localStorage.setItem('kavach.tokens',JSON.stringify({[u]:${JSON.stringify(mint(users[s.role]))}}));localStorage.setItem('kavach.user',u);${s.storage ? `Object.entries(${JSON.stringify(s.storage)}).forEach(([k,v])=>localStorage.setItem(k,v));` : ""}`);
   } else await run("localStorage.clear();");
   await send("Page.navigate", { url: "about:blank" });
   await send("Page.navigate", { url: `${BASE}/${s.hash ?? ""}` });

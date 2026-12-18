@@ -13,10 +13,7 @@
         "--port",
         "8765"
       ],
-      "port": 8765,
-      "env": {
-        "KAVACH_DEMO": "1"
-      }
+      "port": 8765
     },
     {
       "name": "console-dev",

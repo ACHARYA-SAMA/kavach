@@ -32,7 +32,7 @@ ENV PATH=/venv/bin:$PATH \
     KAVACH_ROOT=/app \
     KAVACH_STATE_DIR=/app/state
 COPY --link --from=deps /venv /venv
-COPY --link --chown=1001:1001 data/saffron_bank.db data/users.csv data/performance.json ./data/
+COPY --link --chown=1001:1001 data/saffron_bank.db data/staff.csv data/performance.json ./data/
 COPY --link --chown=1001:1001 --from=web /web/dist ./frontend/dist
 RUN mkdir -p /app/state && chown 1001:1001 /app/state
 USER kavach

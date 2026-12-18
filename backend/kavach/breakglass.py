@@ -3,7 +3,7 @@
 The grant never loosens a query. It opens a separate door that returns exactly one value, and every step (asked,
 approved, denied, revealed, revoked) goes into the audit trail. The trail names the field and a keyed fingerprint of
 the record, never the key itself; reasons and notes are kept with every identifier in them redacted, and the record key
-is dropped once the request can no longer be used. Outside demo mode Support can only ask about assigned customers."""
+is dropped once the request can no longer be used. Support can only ask about assigned customers."""
 from __future__ import annotations
 
 import time

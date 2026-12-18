@@ -1,4 +1,4 @@
-"""Outside demo mode, Support sees only the customers assigned to them: directly, or through a case that is still open.
+"""Support sees only the customers assigned to them: directly, or through a case that is still open.
 
 Every bank table a query reads is swapped for the same table cut down to those customers, before anything is joined,
 filtered, counted or added up, so no shape of query can reach past them. How a table ties to a customer comes from

@@ -67,7 +67,7 @@ export default function Ask() {
             </Suspense>
             <div className="question__foot">
               <Btn look="role" onClick={() => void d.run()} disabled={d.running}><Icon.play /> Ask as {first}</Btn>
-              {(d.meta.demo || d.user.role === "Admin") && <Btn onClick={() => void d.run({ how: "compare" })} disabled={d.running} title={`Fetched once as ${d.meta.demo ? d.admin.display_name : "you"}, then masked for each role`}><Icon.panels /> Compare three badges</Btn>}
+              {d.user.role === "Admin" && <Btn onClick={() => void d.run({ how: "compare" })} disabled={d.running} title="Fetched once, as you, then masked for each role"><Icon.panels /> Compare three badges</Btn>}
               <Btn onClick={() => void checkParity()} disabled={checking || d.running}><Icon.twins /> {checking ? "Asking them all" : "Check every database"}</Btn>
               <span className="keys"><kbd>{RUN_KEY}</kbd> <kbd>Enter</kbd></span>
               <label className="rows">Rows <select className="select" value={d.limit} onChange={(e) => d.setLimit(Number(e.target.value))}>{[10, 25, 50, 100, 200, 500].map((n) => <option key={n}>{n}</option>)}</select></label>
@@ -79,7 +79,7 @@ export default function Ask() {
             {d.error ? <Notice level="block" title="The question didn't get through" action={<Btn onClick={() => void d.run()}>Try again</Btn>}>{d.error}</Notice>
               : d.result ? <Answer result={d.result} />
               : d.running ? <Looking what="Dhaal is reading your question" />
-              : <div className="opening"><Says mood="idle" size={150}><b>Pick a question on the right, or write your own.</b><br />{d.meta.demo ? "Then change badge at the top and watch the same rows change." : "Everything you see is masked for your badge, on the way out."}</Says></div>}
+              : <div className="opening"><Says mood="idle" size={150}><b>Pick a question on the right, or write your own.</b><br />{d.user.role === "Admin" ? "Then compare three badges to see what Support and an Analyst would be shown." : "Everything you see is masked for your badge, on the way out."}</Says></div>}
           </div>
         </div>
 

@@ -1,7 +1,9 @@
 """HTTP API and static file host for the Kavach console."""
 from __future__ import annotations
 
+import hmac
 import json
+import secrets
 import threading
 import time
 from collections import Counter
@@ -65,7 +67,8 @@ def _start_warm_up() -> None:
 def current_user(authorization: str | None = Header(default=None)) -> dict[str, Any]:
     token = authorization.split(" ", 1)[1] if authorization and authorization.lower().startswith("bearer ") else None
     user = auth.verify(token)
-    if not user:
+    if not user or user["via"].startswith("pw-") and not store.password_live(user["username"], int(user["via"][3:])):
+        # a temporary password that ran out, was taken back or was replaced ends its sessions at once
         raise HTTPException(401, "Sign in first.")
     return user
 
@@ -97,7 +100,9 @@ def _ensure_scanned(key: str) -> None:
 # ---------------------------------------------------------------- models
 class LoginIn(BaseModel):
     username: str = Field(max_length=64)
-    code: str | None = Field(default=None, max_length=12)
+    code: str | None = Field(default=None, max_length=12)            # an Admin's own authenticator code
+    password: str | None = Field(default=None, max_length=64)        # a temporary password, for everyone else
+    approval: str | None = Field(default=None, max_length=12)        # and the code on an Admin's authenticator now
 
 
 class SetupIn(BaseModel):
@@ -109,7 +114,7 @@ class ConfirmIn(SetupIn):
     code: str = Field(max_length=12)
 
 
-class InviteIn(BaseModel):
+class StaffIn(BaseModel):
     username: str = Field(max_length=64)
 
 
@@ -143,75 +148,85 @@ def health() -> dict[str, Any]:
     return {"ok": True, "version": app.version}
 
 
-def maybe_user(authorization: str | None = Header(default=None)) -> dict[str, Any] | None:
-    token = authorization.split(" ", 1)[1] if authorization and authorization.lower().startswith("bearer ") else None
-    return auth.verify(token)
-
-
 @app.get("/api/users")
-def list_users(user: dict | None = Depends(maybe_user)) -> list[dict[str, str]]:
-    """The badge list is the demo's front door. Outside demo mode it is for signed-in staff only."""
-    if not settings.DEMO and not user:
-        raise HTTPException(401, "Sign in first.")
+def list_users(_: dict = Depends(current_user)) -> list[dict[str, str]]:
     return list(auth.users().values())
 
 
-_WRONG = "That username and code don't match. Codes change every 30 seconds: use the one showing now."
+def _signed_in(user: dict, how: str, event: str, until: float | None = None) -> dict[str, Any]:
+    auth.forgive(user["username"])
+    store.log(username=user["username"], role=user["role"], backend="-", event=event, outcome="SIGNED_IN", mode="sign-in")
+    return {"token": auth.issue(user["username"], how, until), "user": user}
 
 
-def _code_for(username: str, code: str, sealed: bytes | None, via: str | None) -> int:
-    """The time step of a correct, unused code from this user's authenticator, or an HTTP error."""
-    if auth.locked(username):
-        raise HTTPException(429, "Too many wrong codes. Wait five minutes and try again.")
-    secret = auth.unseal(sealed)
-    usable = secret and (via == "invite" or settings.DEMO and via == "demo")
-    step = auth.matching_step(secret, code) if usable else None
-    if step is None:
-        auth.missed(username)
-        raise HTTPException(401, _WRONG)
-    return step
+def _approved_by(code: str | None) -> str | None:
+    """The Admin whose authenticator shows this code right now. Each code approves one sign-in."""
+    for name, u in auth.users().items():
+        row = store.totp(name) if code and u["role"] == "Admin" else None
+        secret = auth.unseal(row["secret"]) if row and row["via"] == "invite" else None
+        step = auth.matching_step(secret, code) if secret else None
+        if step is not None and store.approval_step(name, step):
+            return name
+    return None
 
 
 @app.post("/api/login")
 def login(body: LoginIn) -> dict[str, Any]:
-    """With a code: authenticator sign-in, the only way in outside demo mode. Without one: a demo badge."""
-    user = auth.users().get(body.username)
+    """Admins: username and the code on their authenticator. Everyone else: username, the temporary password an Admin
+    made for them, and the code on that Admin's authenticator now, so every such sign-in is approved as it happens.
+    A username alone never signs anyone in."""
+    name, user = body.username, auth.users().get(body.username)
+    if auth.locked(name):
+        raise HTTPException(429, "Too many wrong tries for this username. Wait five minutes and try again.")
+    if body.password is not None:
+        row = store.password(name) if user and user["role"] != "Admin" else None
+        if not row or not hmac.compare_digest(auth.password_digest(body.password, row["salt"]), row["digest"]):
+            auth.missed(name)
+            raise HTTPException(401, "That username and temporary password don't match, or the password has run out. "
+                                     "Ask the Admin for a new one.")
+        approver = _approved_by(body.approval)
+        if not approver:
+            auth.missed(name)
+            raise HTTPException(401, "The approval code didn't work. Ask the Admin for the six digits showing on their "
+                                     "authenticator right now.")
+        return _signed_in(user, f"pw-{row['gen']}", f"signed in with a temporary password, approved by {approver}",
+                          until=row["expires_at"])
     if body.code:
-        row = store.totp(body.username) if user else None
-        step = _code_for(body.username, body.code, row and row["secret"], row and row["via"])
-        if not store.totp_step(body.username, step):
+        row = store.totp(name) if user and user["role"] == "Admin" else None
+        secret = auth.unseal(row["secret"]) if row and row["via"] == "invite" else None
+        step = auth.matching_step(secret, body.code) if secret else None
+        if step is None:
+            auth.missed(name)
+            raise HTTPException(401, "That username and code don't match. Codes change every 30 seconds: use the one "
+                                     "showing now.")
+        if not store.totp_step(name, step):
             raise HTTPException(401, "That code was already used. Wait for the next one.")
-        auth.forgive(body.username)
-        # an authenticator set up in demo mode, without a setup code, only ever gives a demo badge
-        return {"token": auth.issue(user["username"], "totp" if row["via"] == "invite" else "demo"), "user": user}
-    if not settings.DEMO:
-        raise HTTPException(401, "Enter the six-digit code from your authenticator app.")
-    if not user:
-        raise HTTPException(404, "Unknown user.")
-    return {"token": auth.issue(user["username"], "demo"), "user": user}
+        return _signed_in(user, "totp", "signed in with an authenticator")
+    raise HTTPException(401, "Admins: your username and the six digits on your authenticator. Everyone else: your "
+                             "temporary password and the Admin's approval code.")
 
 
 def _setup_allowed(body: SetupIn, use: bool = False) -> dict[str, str]:
-    """Setting up an authenticator needs a one-time setup code from an operator, except in demo mode."""
+    """Only Admins use an authenticator, and setting one up needs a one-time code from `kavach enroll`."""
     user = auth.users().get(body.username)
     if auth.locked(body.username):
         raise HTTPException(429, "Too many wrong tries. Wait five minutes and try again.")
-    if settings.DEMO and not body.setup_code and user:
-        return user
-    if not (user and body.setup_code and store.setup_code_ok(auth.setup_digest(body.setup_code), body.username, use)):
+    if not (user and user["role"] == "Admin" and body.setup_code
+            and store.setup_code_ok(auth.setup_digest(body.setup_code), body.username, use)):
         auth.missed(body.username)
         raise HTTPException(403, "That setup code isn't valid for this username. Setup codes work once, for "
-                                 f"{auth.SETUP_MINUTES} minutes: ask an Admin for a new one.")
+                                 f"{auth.SETUP_MINUTES} minutes: make a new one with kavach enroll <username>.")
     return user
 
 
 @app.post("/api/totp/setup")
 def totp_setup(body: SetupIn) -> dict[str, Any]:
-    """A new secret for this person's authenticator app, as a QR code. It works only after a code from it is sent
-    back to /api/totp/confirm, so a scan that went wrong never locks anyone out."""
+    """A new secret for this Admin's authenticator app, as a QR code. It replaces the old one only after a code from it
+    is sent back to /api/totp/confirm, so a scan that went wrong never locks anyone out. Scan it on two phones to have
+    two that can sign in and approve."""
     user = _setup_allowed(body)
     secret = auth.new_secret()
-    store.totp_pending(user["username"], auth.seal(secret), "demo" if settings.DEMO and not body.setup_code else "invite")
+    store.totp_pending(user["username"], auth.seal(secret), "invite")
     link = auth.link(user["username"], secret)
     qr = segno.make(link, error="m", micro=False)
     return {"username": user["username"], "secret": secret, "link": link,
@@ -224,12 +239,45 @@ def totp_confirm(body: ConfirmIn) -> dict[str, Any]:
     row = store.totp(body.username)
     if not row or not row["pending"]:
         raise HTTPException(409, "Start the setup first: scan the QR code, then send a code from the app.")
-    step = _code_for(body.username, body.code, row["pending"], row["pending_via"])
+    step = auth.matching_step(auth.unseal(row["pending"]) or "", body.code) if auth.unseal(row["pending"]) else None
+    if step is None:
+        auth.missed(body.username)
+        raise HTTPException(401, "That code doesn't match the QR code just scanned. Use the six digits showing now.")
     _setup_allowed(body, use=True)
     store.totp_activate(body.username, step)
-    auth.forgive(body.username)
-    user = auth.users()[body.username]
-    return {"token": auth.issue(user["username"], "totp" if row["pending_via"] == "invite" else "demo"), "user": user}
+    return _signed_in(auth.users()[body.username], "totp", "set up an authenticator and signed in")
+
+
+@app.get("/api/passwords")
+def list_passwords(_: dict = Depends(admin_user)) -> list[dict[str, Any]]:
+    return store.passwords()
+
+
+@app.post("/api/passwords")
+def make_password(body: StaffIn, user: dict = Depends(admin_user)) -> dict[str, Any]:
+    """A temporary password for someone who isn't an Admin. Shown once, here; only a salted hash is kept. It lasts
+    TEMP_PASSWORD_HOURS, replaces any earlier one, and still needs an Admin's code at every sign-in."""
+    who = auth.users().get(body.username)
+    if not who:
+        raise HTTPException(404, "No such person in the staff file.")
+    if who["role"] == "Admin":
+        raise HTTPException(400, "Admins sign in with their authenticator, not a password.")
+    password, salt = auth.new_password(), secrets.token_bytes(16)
+    expires_at = time.time() + settings.TEMP_PASSWORD_HOURS * 3600
+    store.password_set(who["username"], auth.password_digest(password, salt), salt, secrets.randbelow(2 ** 31),
+                       expires_at, user["username"])
+    store.log(username=user["username"], role=user["role"], backend="-", outcome="PASSWORD_MADE", mode="sign-in",
+              event=f"made a temporary password for {who['username']}, {settings.TEMP_PASSWORD_HOURS} hours")
+    return {"username": who["username"], "password": password, "expires_at": expires_at}
+
+
+@app.delete("/api/passwords/{username}")
+def take_back_password(username: str, user: dict = Depends(admin_user)) -> dict[str, Any]:
+    if not store.password_drop(username):
+        raise HTTPException(404, "That person has no temporary password.")
+    store.log(username=user["username"], role=user["role"], backend="-", outcome="PASSWORD_TAKEN", mode="sign-in",
+              event=f"took back the temporary password of {username}; their sessions ended")
+    return {"ok": True}
 
 
 @app.get("/api/me")
@@ -239,7 +287,7 @@ def me(user: dict = Depends(current_user)) -> dict[str, Any]:
 
 @app.get("/api/meta")
 def meta() -> dict[str, Any]:
-    return {"demo": settings.DEMO, "anyone_enrolled": settings.DEMO or store.enrolled() > 0,
+    return {"anyone_enrolled": store.enrolled() > 0, "temp_password_hours": settings.TEMP_PASSWORD_HOURS,
             "tags": TAGS, "roles": ROLES, "strategies": STRATEGIES, "max_rows": settings.MAX_ROWS,
             "purposes": [{"key": p.key, "label": p.label, "why": p.why, "roles": list(p.roles),
                           "needs": [t for t in TAGS if t in p.needs]} for p in purposes.PURPOSES.values()],
@@ -400,20 +448,10 @@ class DecisionIn(BaseModel):
     note: str = Field(default="", max_length=500)
 
 
-@app.post("/api/totp/invite")
-def totp_invite(body: InviteIn, user: dict = Depends(admin_user)) -> dict[str, Any]:
-    """A one-time setup code an Admin hands to a colleague, to set up their authenticator once."""
-    if body.username not in auth.users():
-        raise HTTPException(404, "Unknown user.")
-    code = auth.new_setup_code()
-    store.setup_code_add(auth.setup_digest(code), body.username, time.time() + auth.SETUP_MINUTES * 60, user["username"])
-    return {"username": body.username, "setup_code": code, "minutes": auth.SETUP_MINUTES}
-
-
 @app.get("/api/assignments")
 def list_assignments(user: dict = Depends(current_user)) -> dict[str, Any]:
-    """Which customers each Support user may see outside demo mode."""
-    return {"enforced": not settings.DEMO, "roles": sorted(scope.ROLES),
+    """Which customers each Support user may see."""
+    return {"enforced": True, "roles": sorted(scope.ROLES),
             "assignments": store.assignments(None if user["role"] == "Admin" else user["username"])}
 
 
@@ -433,6 +471,24 @@ def add_assignment(body: AssignIn, user: dict = Depends(admin_user)) -> dict[str
         raise HTTPException(404, "No customer has that ID." if body.customer_id else "No case has that ID.")
     id = store.assign(body.username, body.customer_id, body.ticket_id, user["username"])
     return next(a for a in store.assignments() if a["id"] == id)
+
+
+@app.post("/api/assignments/open-cases")
+def assign_open_cases(body: StaffIn, user: dict = Depends(admin_user)) -> dict[str, Any]:
+    """Every case that is open now, to one Support person. Each stops counting by itself when its case closes."""
+    who = auth.users().get(body.username)
+    if not who or who["role"] not in scope.ROLES:
+        raise HTTPException(400, f"Only {', '.join(sorted(scope.ROLES))} staff are limited to assigned customers.")
+    b = next((x for x in connectors.backends().values() if x.status()["online"]), None)
+    if b is None:
+        raise HTTPException(503, "No database is running to read the cases from.")
+    cases = [str(r[0]) for r in b.run(f"SELECT {scope.CASE_ID} FROM {scope.CASES} WHERE {scope.CASE_STATUS} IN "
+                                      f"({', '.join(repr(x) for x in scope.OPEN)})", 100_000)[1]]
+    have = {a["ticket_id"] for a in store.assignments(who["username"])}
+    new = [c for c in cases if c not in have]
+    for c in new:
+        store.assign(who["username"], None, c, user["username"])
+    return {"assigned": len(new), "open_cases": len(cases)}
 
 
 @app.delete("/api/assignments/{id}")
@@ -493,21 +549,6 @@ def compliance_report(backend: str = "sqlite", user: dict = Depends(admin_user))
     b = _backend(backend)
     _ensure_scanned(backend)
     return report.html(user, b, store, integrity(backend, user))
-
-
-@app.post("/api/demo/reset")
-def reset_demo(user: dict = Depends(admin_user)) -> dict[str, Any]:
-    if not settings.DEMO:
-        raise HTTPException(403, "Resetting clears the audit trail, so it only works in demo mode.")
-    store.reset_demo()
-    for key, b in connectors.backends().items():
-        if b.status()["online"]:
-            with _scan_locks.setdefault(key, threading.Lock()):
-                for ev in scanner.scan(b):
-                    if ev["type"] == "column":
-                        store.save_finding(key, ev["finding"])
-    store.log(username=user["username"], role=user["role"], backend="sqlite", event="(demo reset)", outcome="RESET")
-    return {"ok": True}
 
 
 @app.get("/api/audit")

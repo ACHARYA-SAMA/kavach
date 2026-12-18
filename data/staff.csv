@@ -1,0 +1,4 @@
+username,display_name,role,email
+arman,Arman (Admin),Admin,arman@saffronbank.example
+support,Support desk (Support),Support,support@saffronbank.example
+analyst,Analytics desk (Analyst),Analyst,analyst@saffronbank.example

@@ -12,16 +12,18 @@ Judged on: an automated PII scanner, a masking engine on at least two databases,
 ## Status (18 December 2026)
 
 Done and checked on the Windows laptop:
-- Engine, API, CLI: 296 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
-- Hardening (branch `harden-auth`, not pushed): demo mode is explicit (`KAVACH_DEMO=1`); outside it, authenticator (TOTP)
-  sign-in only, with setup codes from `kavach enroll` or the Access page; tokens only in the Authorization header; the audit
-  trail and report keep no values (`trail.py`, `docs/audit-retention.md`); Support limited to assigned customers (`scope.py`).
+- Engine, API, CLI: 297 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
+- Hardening (branch `harden-auth`, not pushed). No demo mode. Three accounts in `data/staff.csv`: `arman` (Admin) signs in with
+  an authenticator (set up with `kavach enroll arman`); `support` and `analyst` sign in with a 12-hour temporary password Arman
+  makes on the Access page plus the code on Arman's authenticator at that moment. Several people can be signed in on one
+  device; the top bar switches. Tokens only in the Authorization header; the audit trail and report keep no values
+  (`trail.py`, `docs/audit-retention.md`); Support limited to assigned customers (`scope.py`).
 - Front page: a WebGL cloth printed with masked values hangs over the sign-in desk; grab it and it tears (`toon/Cloth.tsx`).
   Motion across every page, all of it off under reduced motion (`styles/motion.css`).
 - Docker image builds (388 MB, non-root) and the full compose stack runs; parity holds inside it.
 - Console redesigned as "the Masking Machine" (the owner rejected a graph-paper, handwriting version as AI slop); before and
-  after images in `docs/screenshots/`. Tour runs hands-free in 82 seconds. Judge-walkthrough findings fixed.
-- Postman collection (25 requests, 44 checks), load test, accessibility audit script, CI workflow (green on GitHub, before
+  after images in `docs/screenshots/`. Judge-walkthrough findings fixed. The hands-free tour was removed with demo mode.
+- Postman collection (29 requests, 51 checks; the sign-in folder needs codes by hand), load test, accessibility audit script, CI workflow (green on GitHub, before
   the hardening branch).
 
 Not done:
@@ -33,18 +35,20 @@ Not done:
 ```powershell
 powershell -ExecutionPolicy Bypass -File scripts\start.ps1                # databases in WSL Docker + app on :8765
 powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -SqliteOnly
-powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -Real          # demo mode off: authenticator sign-in only
-cd backend; .venv\Scripts\kavach enroll admin_anita                       # one-time setup code for an authenticator
+cd backend; .venv\Scripts\kavach enroll arman                             # one-time setup code for Arman's authenticator
 cd backend; .venv\Scripts\kavach audit-clean [--apply]                    # rewrite audit rows written before scrubbing
 cd backend; .venv\Scripts\python.exe -m pytest -q                         # Mac and Linux: .venv/bin/python
 npm.cmd --prefix frontend run build                                       # type-check and build; served from frontend/dist
 npm.cmd --prefix frontend run dev                                         # :5173, proxies /api to :8765
 node frontend/art/build.mjs                                               # redraws every illustration into src/art/*.svg
 node scripts/run_postman.mjs
-node scripts/shots.mjs <outDir> scripts/shots.json                        # screenshots; audit.json audits, tour.json times the tour
+node scripts/shots.mjs <outDir> scripts/shots.json                        # screenshots; audit.json audits every page
 backend\.venv\Scripts\python.exe scripts\load_test.py --users 20 --seconds 120   # writes data/performance.json
 python scripts/make_postman.py                                            # rewrites the collection
 ```
+
+Screenshot, audit and Postman scripts make sessions with the server's secret (`scripts/session.mjs`) and hand Support the
+open cases first; run them against a throwaway state folder if the real audit trail matters.
 
 Docker runs inside WSL (Ubuntu-22.04, as root). WSL stops when idle and the databases with it; `start.ps1` keeps it awake.
 
@@ -53,9 +57,9 @@ Docker runs inside WSL (Ubuntu-22.04, as root). WSL stops when idle and the data
 ```
 backend/kavach/
   api.py         routes, startup thread (scan, seals, known names and identifiers), static console; refuses ?token=
-  auth.py        demo badges (demo mode only), TOTP codes, setup codes, encrypted secrets, wrong-code lockout
+  auth.py        sessions, TOTP codes, setup codes, encrypted secrets, temporary passwords (scrypt), wrong-try lockout
   trail.py       what the audit trail may keep: query shape with ? for values, fixed messages, record fingerprints
-  scope.py       outside demo mode: every bank table cut down to the Support user's assigned customers
+  scope.py       every bank table cut down to the Support user's assigned customers
   lineage.py     parse, refuse, trace every output column, list everything a column steers (_column_uses), build the
                  hidden group counts and the per-person check query
   engine.py      guard -> run -> plan per role and purpose -> mask -> suppress small groups -> exit check -> diary
@@ -69,12 +73,11 @@ backend/kavach/
 backend/tests/   test_kavach.py (engine), test_features.py (databases, break-glass, scores, report, CLI)
 frontend/art/    iso.mjs (colour isometric kit), machine.mjs (the hero), spots.mjs (one picture per page), build.mjs
 frontend/src/
-  desk.tsx       all shared state: badge, database, purpose, question, answer. Pages and the tour use only this
-  Tour.tsx       the 90-second tour; every stop calls the same actions a person would
+  desk.tsx       all shared state: badge, database, purpose, question, answer. Pages use only this
   toon/          Value.tsx (how each mask is drawn and read aloud), Dhaal.tsx (mascot, six moods), Portrait.tsx (people),
                  shapes.tsx (Sheet, Pipe, Wave), Stage.tsx (coloured page top), bits.tsx (buttons, chips, notices),
                  Cloth.tsx (WebGL2 cloth over the front door, tears, falls), Code.tsx (six code boxes, countdown, QR)
-  pages/         Cover (sign-in desk, cloth print, demo badges), Ask (Pipeline, Lineage, RiskMeter, Comic, RecordCard),
+  pages/         Cover (sign-in desk: Admin or temporary password, cloth print), Ask (Pipeline, Lineage, RiskMeter, Comic, RecordCard),
                  Catalog, Rules, Access (break-glass, setup codes, assignments), Audit, Proof
   styles/        base, parts, screens, door (front door), motion (every animation, all off under reduced motion)
   presets.ts     the ready-made questions, per dialect (cards needs "CARD_NO" quoted in PostgreSQL)
@@ -99,12 +102,13 @@ frontend/src/
 7. The exit check assumes 1 to 6 can be fooled. Keep it independent of lineage.
 8. Database error text goes to Admins only. Connections are read-only in the database.
 9. Break-glass returns one value from its own endpoint. Never let a grant change what a query returns.
-10. Outside demo mode, Support queries run with every bank table replaced by the same table cut down to assigned customers
+10. Support queries run with every bank table replaced by the same table cut down to assigned customers
     (`Scope.restrict`), counted and checked queries too. A table that can't be tied to a customer and holds tagged columns is
     refused. Break-glass checks the assignment before any lookup and again at reveal.
 11. Nothing the user typed or a database said is written to the audit trail: `Store.log` stores `trail.statement(sql)` and
     `trail.flags()`. Rows with `scrubbed = 0` go through `trail.older()` on every read.
-12. Demo mode is the only place a username alone signs in. Tokens say how they were issued; a demo token is refused outside it.
+12. A username alone never signs anyone in. Admins: authenticator code. Everyone else: temporary password plus an Admin's
+    current code (`/api/login`). A session from a temporary password is checked against the password on every request.
 
 Change the engine only with a test that asserts on **what the role is shown**, on every database that applies.
 Known names and identifiers are read once per process: restart after a bulk load.
@@ -114,7 +118,7 @@ Known names and identifiers are read once per process: restart after a bulk load
 | Variable | Default | |
 |---|---|---|
 | `KAVACH_SECRET` | file in `backend/state/` | signs sessions and tokens, encrypts authenticator secrets; keep stable and secret |
-| `KAVACH_DEMO` | off | `1`: badges by name, whole tables for Support, demo reset allowed. `start.ps1` sets it unless `-Real` |
+| `KAVACH_USERS_CSV` | `data/staff.csv` | who works here; the tests use the organisers' `data/users.csv` instead |
 | `KAVACH_BACKENDS` | `sqlite,postgres,mysql` | |
 | `KAVACH_PG_URL` | `postgresql+psycopg://saffron:saffron_local_only@127.0.0.1:55432/saffron_bank` | |
 | `KAVACH_MYSQL_URL` | `mysql+pymysql://saffron:saffron_local_only@127.0.0.1:53306/saffron_bank?charset=utf8mb4` | |

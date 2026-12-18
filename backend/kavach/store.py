@@ -38,14 +38,16 @@ CREATE TABLE IF NOT EXISTS breakglass (
   expires_at REAL, reveals INTEGER DEFAULT 0, key_digest TEXT, scrubbed INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS totp (
   username TEXT PRIMARY KEY, secret BLOB, pending BLOB, via TEXT, pending_via TEXT, last_step INTEGER DEFAULT 0,
-  enrolled_at REAL);
+  enrolled_at REAL, approval_step INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS passwords (
+  username TEXT PRIMARY KEY, digest BLOB, salt BLOB, gen INTEGER, expires_at REAL, issued_by TEXT, issued_at REAL);
 CREATE TABLE IF NOT EXISTS setup_codes (digest TEXT PRIMARY KEY, username TEXT, expires_at REAL, issued_by TEXT);
 CREATE TABLE IF NOT EXISTS assignments (
   id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, customer_id TEXT, ticket_id TEXT, assigned_by TEXT,
   assigned_at REAL);
 """
 _ADDED = {"audit": ("purpose TEXT", "scrubbed INTEGER DEFAULT 0"),
-          "breakglass": ("key_digest TEXT", "scrubbed INTEGER DEFAULT 0")}
+          "breakglass": ("key_digest TEXT", "scrubbed INTEGER DEFAULT 0"), "totp": ("approval_step INTEGER DEFAULT 0",)}
 
 
 class Store:
@@ -177,8 +179,8 @@ class Store:
         return {b: {"queries": len(v), "p50": sorted(v)[len(v) // 2], "p95": sorted(v)[int(len(v) * 0.95)]}
                 for b, v in by.items()}
 
-    def reset_demo(self) -> None:
-        """Back to the first minute of the demo: default rules, scanner's own tags, empty diary, no grants."""
+    def start_over(self) -> None:
+        """Default rules, the scanner's own tags, an empty audit trail, no grants. For tests: there is no button for it."""
         self.reset_policy()
         with self._lock:
             for table in ("audit", "breakglass"):
@@ -308,6 +310,13 @@ class Store:
             self._db.commit()
             return cur.rowcount == 1
 
+    def approval_step(self, username: str, step: int) -> bool:
+        """An Admin's code approves one sign-in by someone else, once. Their own sign-ins count separately."""
+        with self._lock:
+            cur = self._db.execute("UPDATE totp SET approval_step=? WHERE username=? AND approval_step<?", (step, username, step))
+            self._db.commit()
+            return cur.rowcount == 1
+
     def enrolled(self) -> int:
         with self._lock:
             return self._db.execute("SELECT COUNT(*) FROM totp WHERE secret IS NOT NULL AND via='invite'").fetchone()[0]
@@ -347,3 +356,33 @@ class Store:
             q, args = q + " WHERE username=?", [username]
         with self._lock:
             return [dict(r) for r in self._db.execute(q + " ORDER BY id", args)]
+
+    # ------------------------------------------------------------ temporary passwords
+    def password_set(self, username: str, digest: bytes, salt: bytes, gen: int, expires_at: float, by: str) -> None:
+        """A new password replaces the old one, and with it every session the old one opened."""
+        with self._lock:
+            self._db.execute("INSERT OR REPLACE INTO passwords VALUES (?,?,?,?,?,?,?)",
+                             (username, digest, salt, gen, expires_at, by, time.time()))
+            self._db.commit()
+
+    def password(self, username: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._db.execute("SELECT * FROM passwords WHERE username=? AND expires_at>?", (username, time.time())).fetchone()
+        return dict(row) if row else None
+
+    def password_live(self, username: str, gen: int) -> bool:
+        row = self.password(username)
+        return bool(row) and row["gen"] == gen
+
+    def password_drop(self, username: str) -> bool:
+        with self._lock:
+            cur = self._db.execute("DELETE FROM passwords WHERE username=?", (username,))
+            self._db.commit()
+            return cur.rowcount == 1
+
+    def passwords(self) -> list[dict[str, Any]]:
+        """Who has a temporary password and until when. Never the password: only a salted hash of it is kept."""
+        with self._lock:
+            rows = self._db.execute("SELECT username, expires_at, issued_by, issued_at FROM passwords WHERE expires_at>? "
+                                    "ORDER BY username", (time.time(),)).fetchall()
+        return [dict(r) for r in rows]

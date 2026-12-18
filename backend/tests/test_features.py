@@ -1,4 +1,4 @@
-"""Parity across databases, break-glass, anomaly scores, the report, the demo reset and the CLI."""
+"""Parity across databases, break-glass, anomaly scores, the report and the CLI."""
 import time
 
 import pytest
@@ -126,7 +126,7 @@ def reveal(id, h=SUPPORT):
 
 @pytest.fixture
 def clean():
-    api.store.reset_demo()
+    api.store.start_over()
 
 
 def test_break_glass_shows_one_field_after_approval_and_logs_it(clean):
@@ -213,15 +213,6 @@ def test_report_is_admin_only_and_holds_no_raw_identifier(clean):
     assert page.status_code == 200 and "DPDP Act 2023" in page.text and "support_ravi" in page.text
     assert not any(c in page.text for c in RAW_CARDS) and "LIKE ?" in page.text
     assert client.get("/api/report", headers=SUPPORT).status_code == 403
-
-
-def test_demo_reset_restores_rules_and_clears_the_diary():
-    client.put("/api/policy", headers=ADMIN, json={"tag": "PII_HIGH", "role": "Support", "strategy": "REDACT"})
-    run(SUPPORT, "SELECT 1")
-    assert client.post("/api/demo/reset", headers=SUPPORT).status_code == 403
-    assert client.post("/api/demo/reset", headers=ADMIN).status_code == 200
-    assert client.get("/api/policy", headers=ADMIN).json()["policy"]["PII_HIGH"]["Support"] == "PARTIAL"
-    assert [e["outcome"] for e in client.get("/api/audit", headers=ADMIN).json()] == ["RESET"]
 
 
 def test_pipeline_reports_every_step():
