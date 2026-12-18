@@ -2,7 +2,7 @@ import { useId, type ReactNode } from "react";
 import type { Role, User } from "../api";
 
 const INK = "#1b1238";
-const HUE: Record<Role, string> = { Admin: "#4f86ff", Support: "#ff8f2e", Analyst: "#ff7eb6" };
+const HUE: Record<Role, string> = { Admin: "#4f86ff", Support: "#ff8f2e", Analyst: "#ff7eb6", Teller: "#2fc4b6", Manager: "#a78bfa" };
 const SKIN = ["#8f5632", "#b87546", "#c98a5b", "#a4663d"];
 
 interface Look { skin: string; behind?: ReactNode; hair: ReactNode; extra?: ReactNode; top?: ReactNode }

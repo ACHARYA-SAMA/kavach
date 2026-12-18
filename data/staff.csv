@@ -1,4 +1,6 @@
-username,display_name,role,email
-arman,Arman (Admin),Admin,arman@saffronbank.example
-support,Support desk (Support),Support,support@saffronbank.example
-analyst,Analytics desk (Analyst),Analyst,analyst@saffronbank.example
+username,display_name,role,email,branch
+arman,Arman (Admin),Admin,arman@saffronbank.example,
+support,Support desk (Support),Support,support@saffronbank.example,
+analyst,Analytics desk (Analyst),Analyst,analyst@saffronbank.example,
+teller,Counter desk (Teller),Teller,teller@saffronbank.example,943712
+manager,Branch manager (Manager),Manager,manager@saffronbank.example,943712

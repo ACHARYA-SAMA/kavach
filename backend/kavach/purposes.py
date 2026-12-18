@@ -21,14 +21,18 @@ class Purpose:
 PURPOSES: dict[str, Purpose] = {p.key: p for p in [
     Purpose("support_call", "Support call", "Help a customer who is on the line.", ("Admin", "Support"), frozenset(TAGS)),
     Purpose("kyc_verification", "KYC verification", "Check that a person is who they say they are. Money and notes aren't needed.",
-            ("Admin", "Support"), frozenset({PII_HIGH, PII_MEDIUM, QUASI, PSEUDO})),
+            ("Admin", "Support", "Teller", "Manager"), frozenset({PII_HIGH, PII_MEDIUM, QUASI, PSEUDO})),
+    Purpose("counter_service", "Counter service", "Serve the customer standing at the counter. Notes about them aren't needed.",
+            ("Admin", "Teller", "Manager"), frozenset(TAGS) - {FREE_TEXT}),
+    Purpose("branch_review", "Branch review", "Look after one branch's customers and staff.", ("Admin", "Manager"), frozenset(TAGS)),
     Purpose("fraud_investigation", "Fraud investigation", "Follow the money and the cards. Names and contact details aren't needed.",
-            ("Admin", "Support", "Analyst"), frozenset({PII_HIGH, FINANCIAL, QUASI, FREE_TEXT, PSEUDO})),
+            ("Admin", "Support", "Analyst", "Manager"), frozenset({PII_HIGH, FINANCIAL, QUASI, FREE_TEXT, PSEUDO})),
     Purpose("analytics", "Analytics", "Trends and totals. Nobody needs to be named.",
             ("Admin", "Analyst"), frozenset({PII_HIGH, FINANCIAL, QUASI, PSEUDO})),
     Purpose("oversight", "Oversight", "Check that the rules work.", ("Admin",), frozenset(TAGS)),
 ]}
-DEFAULT = {"Admin": "oversight", "Support": "support_call", "Analyst": "analytics"}
+DEFAULT = {"Admin": "oversight", "Support": "support_call", "Analyst": "analytics", "Teller": "counter_service",
+           "Manager": "branch_review"}
 
 
 def resolve(role: str, key: str | None) -> Purpose:

@@ -9,13 +9,14 @@ from __future__ import annotations
 import time
 from typing import Any
 
-from . import connectors, purposes
+from . import auth, connectors, purposes
 from .engine import MaskingEngine, _jsonable, effective_tag
 from .lineage import QueryRejected
 from .store import Store
 
 MINUTES = 15
 MIN_REASON = 15
+ASKERS = {"Support", "Teller", "Manager"}
 _NOT_ONE_VALUE = {"FREE_TEXT_PII"}
 
 
@@ -50,10 +51,22 @@ def _get(store: Store, id: int) -> dict[str, Any]:
     return found[0]
 
 
+def may_decide(user: dict, username: str) -> bool:
+    """An Admin decides every request. A branch Manager decides only for Tellers of the same branch, never for themselves."""
+    who = auth.users().get(username)
+    return user["role"] == "Admin" or bool(user["role"] == "Manager" and user["branch"] and who
+                                           and who["role"] == "Teller" and who["branch"] == user["branch"])
+
+
+def _decider(user: dict, g: dict) -> None:
+    if not may_decide(user, g["username"]):
+        raise Refused(403, "Only an Admin, or the Manager of that Teller's branch, can decide this.")
+
+
 def request(engine: MaskingEngine, user: dict, g: dict[str, Any]) -> dict[str, Any]:
     store = engine.store
-    if user["role"] != "Support":
-        raise Refused(403, "Only Support staff can ask to unmask a field: Admins see it already and Analysts never need to.")
+    if user["role"] not in ASKERS:
+        raise Refused(403, "Only Support and branch staff can ask to unmask a field: Admins see it already and Analysts never need to.")
     reason = " ".join(g["reason"].split())
     if len(reason) < MIN_REASON:
         raise Refused(400, f"Write the reason in at least {MIN_REASON} characters: an Admin and an auditor will read it.")
@@ -99,6 +112,7 @@ def request(engine: MaskingEngine, user: dict, g: dict[str, Any]) -> dict[str, A
 def decide(engine: MaskingEngine, admin: dict, id: int, approve: bool, note: str) -> dict[str, Any]:
     store = engine.store
     g = _get(store, id)
+    _decider(admin, g)
     status = "approved" if approve else "denied"
     note = engine.clean(" ".join(note.split()), connectors.get(g["backend"])) if note.strip() else ""
     if not store.glass_decide(id, status, admin["username"], note, time.time() + MINUTES * 60 if approve else None):
@@ -110,6 +124,7 @@ def decide(engine: MaskingEngine, admin: dict, id: int, approve: bool, note: str
 def revoke(engine: MaskingEngine, admin: dict, id: int) -> dict[str, Any]:
     store = engine.store
     g = _get(store, id)
+    _decider(admin, g)
     if g["status"] != "approved" or not store.glass_decide(id, "revoked", admin["username"], "", None):
         raise Refused(409, f"This request is {g['status']}, so there is nothing to revoke.")
     _log(store, admin, g, "REVOKED")

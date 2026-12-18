@@ -1,4 +1,4 @@
-export type Role = "Admin" | "Support" | "Analyst";
+export type Role = "Admin" | "Support" | "Analyst" | "Teller" | "Manager";
 export type Tag =
   | "PII_HIGH"
   | "PII_MEDIUM"
@@ -12,6 +12,7 @@ export interface User {
   display_name: string;
   role: Role;
   email: string;
+  branch?: string;
 }
 
 export interface BackendStatus {
@@ -117,6 +118,7 @@ export interface Parity {
 }
 
 export interface Grant {
+  can_decide: boolean;
   id: number;
   username: string;
   backend: string;
@@ -366,6 +368,8 @@ export const ROLE_INFO: Record<Role, { color: string; sees: string }> = {
   Admin: { color: "#1F57D6", sees: "Sees every value." },
   Support: { color: "#B34700", sees: "Sees enough to help a caller: last digits, initials, years." },
   Analyst: { color: "#A01F73", sees: "Sees patterns, not people: tokens, ranges and totals." },
+  Teller: { color: "#0B6E6E", sees: "Sees their own branch's customers, partly masked." },
+  Manager: { color: "#5B3FA8", sees: "Sees their own branch; card, PAN and Aadhaar stay masked." },
 };
 export const ROLES = Object.keys(ROLE_INFO) as Role[];
 

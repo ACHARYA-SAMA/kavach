@@ -103,15 +103,17 @@ class MaskingEngine:
 
     # ------------------------------------------------------------ who may see which customers
     def scope(self, user: dict, backend: connectors.Backend, catalog: dict) -> scoping.Scope | None:
-        """None means whole tables, for Admins and Analysts. Support reads assigned customers only."""
-        if user["role"] not in scoping.ROLES:
+        """None means whole tables, for Admins and Analysts. Support reads assigned customers only, branch staff
+        their own branch; a branch role with no branch on file reads nothing."""
+        local = user["role"] in scoping.BRANCH_ROLES
+        if not local and user["role"] not in scoping.ROLES:
             return None
-        mine = self.store.assignments(user["username"])
+        mine = [] if local else self.store.assignments(user["username"])
 
         def keys_of(t: str) -> list[str]:
             return self._keys.setdefault((backend.key, t), backend.keys(t))
         return scoping.Scope(backend.dialect, catalog, keys_of, [a["customer_id"] for a in mine if a["customer_id"]],
-                     [a["ticket_id"] for a in mine if a["ticket_id"]])
+                     [a["ticket_id"] for a in mine if a["ticket_id"]], user["branch"] if local else "")
 
     def clean(self, text: str, backend: connectors.Backend) -> str:
         """Free text someone typed (a reason, a note), with every identifier and known name in it redacted."""
@@ -141,7 +143,7 @@ class MaskingEngine:
                 continue
             if use.clause == "order":
                 # rank is a value too: sorting next to a guessed row narrows a number down step by step
-                if tag in IDENTIFYING and not (use.bare and (tag == PSEUDO or tag == PII_MEDIUM and role == "Support")):
+                if tag in IDENTIFYING and not (use.bare and (tag == PSEUDO or tag == PII_MEDIUM and role in ("Support", "Manager"))):
                     g.blocked = True
                     g.flags.append({"level": "block", "code": "SEARCH_ORACLE",
                                     "message": f"Sorting by {ident} would show whose {label} comes first, and a guess slipped "
@@ -414,7 +416,8 @@ class MaskingEngine:
                     _jsonable(v), p.strategy, p.kind, text_policy=text_policy)[0] if p.strategy != CLEAR else _jsonable(v))
             if scope is not None:
                 flags.append({"level": "info", "code": "ASSIGNED_ONLY",
-                              "message": "Only customers assigned to you, directly or through an open case, are included."})
+                              "message": f"Only customers of your branch, {scope.branch}, are included." if scope.branch else
+                              "Only customers assigned to you, directly or through an open case, are included."})
             if fail_closed:
                 flags.append({"level": "warn", "code": "FAIL_CLOSED",
                               "message": "Result shape did not match the analysed query: every column masked."})

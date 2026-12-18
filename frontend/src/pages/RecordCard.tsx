@@ -19,7 +19,7 @@ function keyFor(col: ColumnView, cols: ColumnView[], row: unknown[], schema: Rec
 const same = (g: Grant, backend: string, k: NonNullable<ReturnType<typeof keyFor>>) =>
   g.backend === backend && g.table.toLowerCase() === k.table.toLowerCase() && g.column.toLowerCase() === k.column.toLowerCase() && g.key_value === k.key_value;
 
-/** One record on an index card. Support can ask here to see a single covered field: break the glass. */
+/** One record on an index card. Support and branch staff can ask here to see a single covered field: break the glass. */
 export default function RecordCard({ view, row, focus, onClose }: { view: RoleView; row: number; focus: number | null; onClose: () => void }) {
   const d = useDesk();
   const box = useRef<HTMLDialogElement>(null);
@@ -30,7 +30,7 @@ export default function RecordCard({ view, row, focus, onClose }: { view: RoleVi
   const [error, setError] = useState<string | null>(null);
   const cols = view.columns ?? [];
   const values = view.rows?.[row] ?? [];
-  const support = d.user.role === "Support";
+  const support = ["Support", "Teller", "Manager"].includes(d.user.role);
 
   const load = useCallback(() => {
     if (support) api.glass(d.user.username).then((g) => setGrants(g.requests)).catch(() => undefined);

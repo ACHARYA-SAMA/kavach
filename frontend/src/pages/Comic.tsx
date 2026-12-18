@@ -44,7 +44,7 @@ export default function Comic({ result }: { result: QueryResult }) {
         </div>
       </div>
       <div className="comic__strip" style={{ ["--rows" as string]: cols.length }}>
-        {ROLES.map((r, i) => {
+        {ROLES.filter((r) => views[r]).map((r, i) => {
           const v = views[r];
           const who = users.find((u) => u.role === r)!;
           return (

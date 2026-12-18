@@ -20,7 +20,7 @@ from . import auth, breakglass, connectors, parity, purposes, report, risk, scan
 from .detectors import TAGS
 from .engine import MaskingEngine
 from .masking import STRATEGIES, Masker
-from .store import ROLES, Store
+from .store import COMPARED, ROLES, Store
 
 store = Store()
 engine = MaskingEngine(store, Masker(settings.SECRET))
@@ -424,7 +424,7 @@ def query(body: QueryIn, user: dict = Depends(current_user)) -> dict[str, Any]:
 def compare(body: QueryIn, user: dict = Depends(admin_user)) -> dict[str, Any]:
     _backend(body.backend)
     _ensure_scanned(body.backend)
-    return engine.run(user, body.backend, body.sql, body.limit, roles=list(ROLES), purpose=body.purpose)
+    return engine.run(user, body.backend, body.sql, body.limit, roles=list(COMPARED), purpose=body.purpose)
 
 
 @app.post("/api/parity")
@@ -504,8 +504,11 @@ def remove_assignment(id: int, _: dict = Depends(admin_user)) -> dict[str, Any]:
 
 @app.get("/api/breakglass")
 def glass_list(user: dict = Depends(current_user)) -> dict[str, Any]:
+    people = [None] if user["role"] == "Admin" else [
+        n for n in auth.users() if n == user["username"] or breakglass.may_decide(user, n)]
+    found = sorted((g for n in people for g in store.glass(n)), key=lambda g: -g["id"])
     return {"minutes": breakglass.MINUTES,
-            "requests": store.glass(None if user["role"] == "Admin" else user["username"])}
+            "requests": [{**g, "can_decide": breakglass.may_decide(user, g["username"])} for g in found]}
 
 
 def _glass(fn, *args: Any) -> dict[str, Any]:
@@ -522,12 +525,12 @@ def glass_request(body: GlassIn, user: dict = Depends(current_user)) -> dict[str
 
 
 @app.post("/api/breakglass/{id}/decision")
-def glass_decision(id: int, body: DecisionIn, user: dict = Depends(admin_user)) -> dict[str, Any]:
+def glass_decision(id: int, body: DecisionIn, user: dict = Depends(current_user)) -> dict[str, Any]:
     return _glass(breakglass.decide, engine, user, id, body.approve, body.note)
 
 
 @app.post("/api/breakglass/{id}/revoke")
-def glass_revoke(id: int, user: dict = Depends(admin_user)) -> dict[str, Any]:
+def glass_revoke(id: int, user: dict = Depends(current_user)) -> dict[str, Any]:
     return _glass(breakglass.revoke, engine, user, id)
 
 
