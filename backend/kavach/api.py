@@ -73,10 +73,10 @@ def _backend(key: str) -> connectors.Backend:
 
 
 def _ensure_scanned(key: str) -> None:
-    if store.has_catalog(key):
-        return
     lock = _scan_locks.setdefault(key, threading.Lock())
-    with lock:
+    if store.has_catalog(key) and not lock.locked():
+        return
+    with lock:      # a scan saves column by column: wait for it rather than read half a catalog
         if not store.has_catalog(key):
             for ev in scanner.scan(_backend(key)):
                 if ev["type"] == "column":
