@@ -7,7 +7,8 @@ the catalog: its customer key, else its account number through the accounts tabl
 customer and holds anything tagged is refused rather than shown whole."""
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 import sqlglot
 from sqlglot import exp

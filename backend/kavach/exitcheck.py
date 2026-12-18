@@ -16,7 +16,7 @@ from .detectors import PII_HIGH, digits_of, luhn_ok, tag_of
 _KINDS = {"CARD_NUMBER", "AADHAAR", "PAN", "SSN", "ACCOUNT_NUMBER", "PHONE", "PHONE_US", "EMAIL", "UPI_ID", "CUSTOMER_ID"}
 _NUMBERISH = re.compile(r"[\d\s()+.-]{9,24}")
 _CARD = re.compile(r"(?<!\d)[3-6]\d{3}(?:[ -]?\d){9,15}(?!\d)")
-_SHAPES = re.compile(r"\b[A-Z]{3}[PCHFATBLJG][A-Z]\d{4}[A-Z]\b|(?<!\d)(?!000|666)\d{3}([- ])\d{2}\1\d{4}(?!\d)")
+_SHAPES = re.compile(r"\b(?i:[A-Z]{3}[PCHFATBLJG][A-Z]\d{4}[A-Z])\b|(?<!\d)(?!000|666)\d{3}([- ])\d{2}\1\d{4}(?!\d)")
 
 
 class ExitCheck:

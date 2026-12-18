@@ -68,8 +68,8 @@ function flood(from: HTMLElement | undefined, change: () => void) {
 }
 
 const pageFromHash = (): PageId => PAGES.find((p) => p.id === location.hash.slice(1))?.id ?? "query";
-const saved = (k: string) => localStorage.getItem(`kavach.${k}`);
-const save = (k: string, v: string) => localStorage.setItem(`kavach.${k}`, v);
+const saved = (k: string) => sessionStorage.getItem(`kavach.${k}`);
+const save = (k: string, v: string) => sessionStorage.setItem(`kavach.${k}`, v);
 export const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export function DeskProvider({ users, meta, user, onWear, onSignOut, children }: {
@@ -84,7 +84,8 @@ export function DeskProvider({ users, meta, user, onWear, onSignOut, children }:
   const [scenario, setScenario] = useState<string | null>(() => SCENARIOS.find((s) => s.sql("sqlite") === (saved("sql") || SCENARIOS[0].sql("sqlite")))?.id ?? null);
   const [limit, setLimit] = useState(25);
   const [how, setHow] = useState<How>("single");
-  const [result, setResult] = useState<QueryResult | null>(null);
+  const [answer, setAnswer] = useState<{ who: string; r: QueryResult } | null>(null);
+  const result = answer && answer.who === user.username ? answer.r : null;     // never another badge's answer
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [touring, setTouring] = useState(false);
@@ -117,7 +118,7 @@ export function DeskProvider({ users, meta, user, onWear, onSignOut, children }:
       const r = mode === "compare" ? await api.compare(who.username, where, text, limit, purpose) : await api.query(who.username, where, text, limit, purpose);
       if (mine !== turn.current) return;
       setHow(mode);
-      setResult(r);
+      setAnswer({ who: who.username, r });
     } catch (e) {
       if (mine === turn.current) setError(message(e));
     } finally {

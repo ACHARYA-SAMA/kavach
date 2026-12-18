@@ -12,7 +12,7 @@ const theme = EditorView.theme({
   ".cm-content": { fontFamily: "var(--mono)", padding: "12px 0", caretColor: "var(--role)", lineHeight: "24px" },
   ".cm-gutters": { backgroundColor: "transparent", border: "none", color: "var(--ink-3)" },
   ".cm-activeLine, .cm-activeLineGutter": { backgroundColor: "transparent" },
-  "&.cm-focused": { outline: "none" },
+  "&.cm-focused": { outline: "3px solid var(--ink)", outlineOffset: "3px" },
   ".cm-selectionBackground, &.cm-focused .cm-selectionBackground": { backgroundColor: "color-mix(in srgb, var(--role) 20%, transparent) !important" },
   ".cm-tooltip": { border: "1.5px solid var(--ink)", background: "#fff", borderRadius: "6px" },
   ".cm-placeholder": { color: "var(--ink-3)" },

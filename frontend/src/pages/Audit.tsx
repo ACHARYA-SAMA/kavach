@@ -17,6 +17,17 @@ const STAMP: Record<string, { word: string; color: string; group: "answered" | "
   DENIED: { word: "denied", color: "var(--bad)", group: "glass" },
   REVOKED: { word: "taken back", color: "var(--bad)", group: "glass" },
   UNMASKED: { word: "uncovered", color: "var(--bad)", group: "glass" },
+  SIGNED_IN: { word: "signed in", color: "var(--good)", group: "other" },
+  SIGNED_OUT: { word: "signed out", color: "var(--ink-3)", group: "other" },
+  SIGNIN_FAILED: { word: "wrong sign-in", color: "var(--bad)", group: "other" },
+  PASSWORD_MADE: { word: "password made", color: "var(--warn)", group: "other" },
+  PASSWORD_TAKEN: { word: "password taken", color: "var(--warn)", group: "other" },
+  RULE_CHANGED: { word: "rule changed", color: "var(--warn)", group: "other" },
+  TAG_CHANGED: { word: "tag changed", color: "var(--warn)", group: "other" },
+  SCANNED: { word: "scanned", color: "var(--ink-3)", group: "other" },
+  ASSIGNED: { word: "assigned", color: "var(--ink-3)", group: "other" },
+  UNASSIGNED: { word: "unassigned", color: "var(--ink-3)", group: "other" },
+  APPROVALS_SHOWN: { word: "code shown", color: "var(--warn)", group: "other" },
   RESET: { word: "fresh start", color: "var(--ink-3)", group: "other" },
 };
 type Show = "all" | "answered" | "stopped" | "glass";

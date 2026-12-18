@@ -64,8 +64,8 @@ for (const s of JSON.parse(readFileSync(planFile, "utf8"))) {
   await send("Page.navigate", { url: BASE + "/" });
   await sleep(900);
   if (s.role) {
-    await run(`const u=${JSON.stringify(users[s.role])};localStorage.clear();localStorage.setItem('kavach.tokens',JSON.stringify({[u]:${JSON.stringify(mint(users[s.role]))}}));localStorage.setItem('kavach.user',u);${s.storage ? `Object.entries(${JSON.stringify(s.storage)}).forEach(([k,v])=>localStorage.setItem(k,v));` : ""}`);
-  } else await run("localStorage.clear();");
+    await run(`const u=${JSON.stringify(users[s.role])};sessionStorage.clear();sessionStorage.setItem('kavach.tokens',JSON.stringify({[u]:${JSON.stringify(mint(users[s.role]))}}));sessionStorage.setItem('kavach.user',u);${s.storage ? `Object.entries(${JSON.stringify(s.storage)}).forEach(([k,v])=>sessionStorage.setItem(k,v));` : ""}`);
+  } else await run("sessionStorage.clear();");
   await send("Page.navigate", { url: "about:blank" });
   await send("Page.navigate", { url: `${BASE}/${s.hash ?? ""}` });
   await sleep(1600);

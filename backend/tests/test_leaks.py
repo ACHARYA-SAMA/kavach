@@ -82,6 +82,7 @@ def test_a_secret_anyone_could_know_is_refused(secret, tmp_path):
     assert r.returncode and "KAVACH_SECRET must be" in r.stderr
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no Unix permission bits; NTFS ACLs guard the file there")
 def test_the_state_file_is_private():
     assert stat.S_IMODE((settings.STATE_DIR / "kavach_state.db").stat().st_mode) == 0o600
 

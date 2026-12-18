@@ -6,6 +6,7 @@ the record, never the key itself; reasons and notes are kept with every identifi
 is dropped once the request can no longer be used. Support can only ask about assigned customers."""
 from __future__ import annotations
 
+import re
 import time
 from typing import Any
 
@@ -104,6 +105,8 @@ def request(engine: MaskingEngine, user: dict, g: dict[str, Any]) -> dict[str, A
             and all(r[k] == g[k] for k in ("backend", "table", "column", "key_column", "key_value"))]
     if live:
         raise Refused(409, f"You already have a {live[0]['status']} request for this field.")
+    # people copy the key into the reason, and only its fingerprint is kept
+    reason = re.sub(re.escape(g["key_value"]), "[record]", reason, flags=re.I) if g["key_value"].strip() else reason
     id = store.glass_add(**{**g, "reason": engine.clean(reason, backend), "username": user["username"]})
     _log(store, user, _get(store, id), "ASKED")
     return _get(store, id)
@@ -114,7 +117,9 @@ def decide(engine: MaskingEngine, admin: dict, id: int, approve: bool, note: str
     g = _get(store, id)
     _decider(admin, g)
     status = "approved" if approve else "denied"
-    note = engine.clean(" ".join(note.split()), connectors.get(g["backend"])) if note.strip() else ""
+    key = store.glass_key(id)
+    note = re.sub(re.escape(key), "[record]", " ".join(note.split()), flags=re.I) if key else note
+    note = engine.clean(note, connectors.get(g["backend"])) if note.strip() else ""
     if not store.glass_decide(id, status, admin["username"], note, time.time() + MINUTES * 60 if approve else None):
         raise Refused(409, f"This request was already {g['status']}.")
     _log(store, admin, g, status.upper())

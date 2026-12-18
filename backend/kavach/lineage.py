@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.errors import ParseError, SqlglotError
+from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, build_scope
 from sqlglot.schema import MappingSchema
@@ -92,11 +92,12 @@ class Ctx:
 class Use:
     table: str
     column: str
-    clause: str          # 'filter' | 'group' | 'order'
+    clause: str          # 'filter' | 'group' | 'order' | 'link' (matched with another plain column)
     op: str
     bare: bool = True    # the column itself is the operand (not wrapped in a function)
     patterns: tuple[str, ...] = ()   # whole column searched for text spelled out here: no digits, no @
     typed: int = 0       # how many whole values, spelled out here as text, the column is compared with
+    other: tuple[str, str] = ("", "")      # the column a link matches it with
 
 
 @dataclass
@@ -310,26 +311,37 @@ def _plain(sources: list[Source] | None) -> bool:
     return bool(sources) and all(s.direct for s in sources)
 
 
-def _is_join(cond: exp.Expression, scope: Scope) -> bool:
+def _links(*sides: list[Source]) -> Iterator[Use]:
+    """Two columns matched with each other. If one is shown in clear, it gives away the other wherever they meet."""
+    for i, side in enumerate(sides):
+        for s in side:
+            for o in (o for j, rest in enumerate(sides) if j != i for o in rest):
+                if (s.table, s.column) != (o.table, o.column):
+                    yield Use(s.table, s.column, "link", "=", other=(o.table, o.column))
+
+
+def _join_sides(cond: exp.Expression, scope: Scope) -> tuple[list[Source], list[Source]] | None:
     """A plain column = a plain column, or a plain column IN (SELECT one plain column): a link between tables."""
     if isinstance(cond, exp.EQ):
-        sides = [cond.left, cond.right]
-        return all(isinstance(o, exp.Column) and _plain(_operand_sources(o, scope)) for o in sides)
+        sides = [_operand_sources(o, scope) if isinstance(o, exp.Column) else None for o in (cond.left, cond.right)]
+        return (sides[0], sides[1]) if all(_plain(s) for s in sides) else None
     if isinstance(cond, exp.In) and isinstance(cond.this, exp.Column) and cond.args.get("query") is not None:
         query = cond.args["query"]
         child = _child_scope(scope, query.this if isinstance(query, exp.Subquery) else query)
-        return (child is not None and len(_leftmost(child).expression.expressions) == 1
-                and _plain(_operand_sources(cond.this, scope)) and _plain(_lineage_at(child, 0, None, True, Ctx())))
-    return False
+        if child is not None and len(_leftmost(child).expression.expressions) == 1:
+            mine, theirs = _operand_sources(cond.this, scope), _lineage_at(child, 0, None, True, Ctx())
+            return (mine, theirs) if _plain(mine) and _plain(theirs) else None
+    return None
 
 
 def _condition_uses(cond: exp.Expression, scope: Scope) -> Iterator[Use]:
-    """Everything a condition tests, except links between tables and IS NULL on a plain column."""
+    """Everything a condition tests, except IS NULL on a plain column."""
     op = cond.key.upper()
     if (isinstance(cond, exp.Is) and isinstance(cond.this, exp.Column) and isinstance(cond.expression, exp.Null)
             and _plain(_operand_sources(cond.this, scope))):
         return
-    if _is_join(cond, scope):
+    if sides := _join_sides(cond, scope):
+        yield from _links(*sides)
         return
     if isinstance(cond, _PREDICATE_OPS):
         operands = list(cond.iter_expressions()) + list(cond.args.get("expressions") or [])
@@ -396,6 +408,8 @@ def _key_uses(keys: list[exp.Expression], clause: str, scope: Scope, columns: di
             t = _operand_sources(key, scope)
         if t is None:
             yield Use("?", "?", clause, clause.upper(), False)
+        if plain:      # a UNION can feed two columns into one key, which lines their equal values up
+            yield from _links(*([s] for s in t or [] if s.agg != "count"))
         for s in t or []:
             if s.agg != "count":
                 yield Use(s.table, s.column, clause, f"{clause.upper()} BY", plain and s.direct)
@@ -406,6 +420,7 @@ def _merge_uses(scope: Scope) -> Iterator[Use]:
     for i in range(len(_leftmost(scope).expression.expressions)):
         branches = [_lineage_at(b, i, None, True, Ctx()) for b in scope.set_operation_scopes]
         if all(b and all(s.direct for s in b) for b in branches):
+            yield from _links(*branches)
             continue
         for s in (s for b in branches for s in b or []):
             if s.agg != "count":
@@ -477,7 +492,23 @@ def _blank(ran: exp.Expression, analysed: exp.Expression, root: Scope, hides: Ca
     return ran
 
 
-def _check_query(original: exp.Select, schema: dict[str, list[tuple[str, str]]], person_keys: dict[str, str],
+PersonKey = str | tuple[str, str, str, str]     # a column, or (column, table, its column, owner column) to look the owner up
+
+
+def whose(t: exp.Table, key: PersonKey) -> exp.Expression:
+    """Who a row of t belongs to. A row keyed by account number belongs to the account's owner, not the account:
+    one customer's five accounts are one person."""
+    name = t.args["alias"].this if t.args.get("alias") else t.this
+    if isinstance(key, str):
+        return exp.Column(this=exp.to_identifier(key, quoted=True), table=name.copy())
+    col, via, via_col, owner = key
+    mine = exp.Column(this=exp.to_identifier(col, quoted=True), table=name.copy())
+    return exp.select(exp.column(owner, table="kavach_owner", quoted=True)).from_(
+        exp.Table(this=exp.to_identifier(via), alias=exp.TableAlias(this=exp.to_identifier("kavach_owner")))).where(
+        exp.column(via_col, table="kavach_owner", quoted=True).eq(mine)).subquery()
+
+
+def _check_query(original: exp.Select, schema: dict[str, list[tuple[str, str]]], person_keys: dict[str, PersonKey],
                  ) -> tuple[list[exp.Expression], list[list[int]], exp.Expression | None]:
     """For every plain SUM/AVG column: who contributes to it, and how much does the largest contributor hold?
 
@@ -515,8 +546,7 @@ def _check_query(original: exp.Select, schema: dict[str, list[tuple[str, str]]],
             if key is None:
                 mine.append(-1)      # can't tell whose money it is: never released
                 continue
-            name = t.args["alias"].this if t.args.get("alias") else t.this
-            who = exp.Column(this=exp.to_identifier(key, quoted=True), table=name.copy())
+            who = whose(t, key)
             totals.setdefault(c.sql(), (c, who))
             mine.append(list(totals).index(c.sql()))
         needs.append(mine)
@@ -543,7 +573,7 @@ def _check_query(original: exp.Select, schema: dict[str, list[tuple[str, str]]],
 
 
 def analyze(sql: str, dialect: str, schema: dict[str, list[tuple[str, str]]],
-            person_keys: dict[str, str] | None = None,
+            person_keys: dict[str, PersonKey] | None = None,
             hides: Callable[[str, str], bool] | None = None) -> Analysis:
     """person_keys maps a table to the column that says whose row it is (customer, else account). hides says which
     columns this person may not see: nothing computed from them is sent to the database."""
@@ -555,8 +585,8 @@ def analyze(sql: str, dialect: str, schema: dict[str, list[tuple[str, str]]],
     t0 = time.perf_counter()
     try:
         statements = [s for s in sqlglot.parse(text, read=d) if s is not None]
-    except ParseError as e:
-        raise QueryRejected("PARSE_ERROR", str(e).splitlines()[0]) from e
+    except SqlglotError as e:          # an unfinished quote fails in the tokenizer, before the parser
+        raise QueryRejected("PARSE_ERROR", str(e).splitlines()[0] if str(e) else "The query couldn't be read.") from e
     if len(statements) != 1:
         raise QueryRejected("MULTI_STATEMENT", "Send one statement at a time.")
     original = statements[0]
@@ -622,9 +652,7 @@ def analyze(sql: str, dialect: str, schema: dict[str, list[tuple[str, str]]],
         for t in ran.find_all(exp.Table):
             key = (person_keys or {}).get(t.name.lower())
             if key and t.parent_select is ran and t.name.lower() not in ctes:
-                name = t.args["alias"].this if t.args.get("alias") else t.this
-                col = exp.Column(this=exp.to_identifier(key, quoted=True), table=name.copy())
-                counts.append(exp.Count(this=exp.Distinct(expressions=[col])))
+                counts.append(exp.Count(this=exp.Distinct(expressions=[whose(t, key)])))
         keys, needs, check_tree = _check_query(ran, schema, person_keys or {})
         for o, need in zip(outputs, needs):
             o.stats = need

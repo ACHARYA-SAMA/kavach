@@ -6,12 +6,12 @@ from __future__ import annotations
 import re
 import time
 from collections import Counter
-from typing import Any, Iterator
+from collections.abc import Iterator
+from typing import Any
 
 from . import settings
 from .connectors import Backend
-from .detectors import (DETECTORS, SEMANTIC, digits_of, find_entities, label_of, luhn_ok, name_hint, tag_of,
-                        verhoeff_ok)
+from .detectors import DETECTORS, SEMANTIC, digits_of, find_entities, label_of, luhn_ok, name_hint, tag_of, verhoeff_ok
 from .masking import partial
 
 TAG_AT = 0.6          # confidence needed to tag a column
@@ -232,7 +232,7 @@ def scan(backend: Backend, sample_rows: int | None = None) -> Iterator[dict[str,
     yield {"type": "start", "backend": backend.key, "tables": len(schema), "columns": total_cols}
     done, tagged = 0, Counter()
     for table, columns in schema.items():
-        cols, rows = backend.sample(table, sample_rows or settings.SAMPLE_ROWS)
+        _, rows = backend.sample(table, sample_rows or settings.SAMPLE_ROWS)
         yield {"type": "table", "table": table, "sampled": len(rows)}
         for idx, (col, sql_type) in enumerate(columns):
             values = [str(r[idx]) for r in rows if r[idx] is not None and str(r[idx]).strip() != ""]

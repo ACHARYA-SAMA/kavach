@@ -230,12 +230,14 @@ export interface Integrity {
 export type Policy = Record<Tag, Record<Role, string>>;
 export type Preview = Record<Tag, { sample: string; kind: string | null; roles: Record<Role, { strategy: string; value: unknown; spans: Span[] }> }>;
 
+// sessionStorage, not localStorage: a session and the questions typed in it end when the browser closes, so the next
+// person at a shared desk can't carry on as whoever was signed in last
 const TOKENS_KEY = "kavach.tokens";
-const tokens: Record<string, string> = JSON.parse(localStorage.getItem(TOKENS_KEY) || "{}");
+const tokens: Record<string, string> = JSON.parse(sessionStorage.getItem(TOKENS_KEY) || "{}");
 const keep = (username: string, token: string | null) => {
   if (token) tokens[username] = token;
   else delete tokens[username];
-  localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
+  sessionStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
 };
 /** Fired with the username when the server stops accepting that person's session (it ran out, or their temporary
     password was taken back): the app drops them from this device. */
@@ -264,7 +266,9 @@ async function call<T>(path: string, init: RequestInit = {}, as?: string): Promi
   if (!res.ok) {
     let msg = res.statusText;
     try {
-      msg = (await res.json()).detail ?? msg;
+      const detail = (await res.json()).detail;
+      msg = typeof detail === "string" ? detail
+        : Array.isArray(detail) ? detail.map((x: { msg?: string }) => x.msg ?? "").filter(Boolean).join("; ") || msg : msg;
     } catch {
       /* not JSON */
     }
@@ -309,12 +313,18 @@ export const api = {
   setup: (username: string, setup_code?: string) =>
     call<Setup>("/api/totp/setup", { method: "POST", body: JSON.stringify({ username, setup_code: setup_code || null }) }),
   confirm: (username: string, code: string, setup_code?: string) => signedIn("/api/totp/confirm", { username, code, setup_code: setup_code || null }),
+  /** The QR code for the Admin's second authenticator entry, 'Kavach approvals': its codes approve staff sign-ins. */
+  approvals: (as: string) => call<{ username: string; link: string; qr: string[] }>("/api/totp/approvals", {}, as),
   passwords: (as: string) => call<TempPassword[]>("/api/passwords", {}, as),
   makePassword: (as: string, username: string) => post<{ username: string; password: string; expires_at: number }>("/api/passwords", { username }, as),
   takeBackPassword: (as: string, username: string) => call(`/api/passwords/${encodeURIComponent(username)}`, { method: "DELETE" }, as),
   me: (as: string) => call<User>("/api/me", {}, as),
-  forget: (username: string) => keep(username, null),
-  token: (username: string) => tokens[username],
+  /** Ends the session on the server as well; the device forgets it whether or not the server can be reached. */
+  signOut: async (username: string) => {
+    const ended = call("/api/logout", { method: "POST" }, username).catch(() => undefined);
+    keep(username, null);
+    await ended;
+  },
   backends: (as: string) => call<BackendStatus[]>("/api/backends", {}, as),
   meta: () => call<Meta>("/api/meta"),
   schema: (as: string, backend: string) =>

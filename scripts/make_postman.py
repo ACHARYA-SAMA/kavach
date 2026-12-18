@@ -3,7 +3,8 @@
     python scripts/make_postman.py
 
 Run the folders top to bottom. The first signs everyone in: Arman with his authenticator code, the desks with the
-temporary passwords Arman makes there and his approval codes, typed into the collection variables just before sending.
+temporary passwords Arman makes there and the codes on his 'Kavach approvals' entry, typed into the collection
+variables just before sending.
 scripts/run_postman.mjs skips that folder and makes sessions with the server's secret instead."""
 import json
 from pathlib import Path
@@ -45,7 +46,7 @@ def temp_password(user):
 def staff_login(user, role, code_var):
     return item(f"{role} signs in, approved by Arman", "POST", "/api/login",
                 body={"username": user, "password": "{{" + user + "_password}}", "approval": "{{" + code_var + "}}"},
-                tests=signed_in(user, role), note=f"Set {code_var} to the six digits on Arman's authenticator just before sending.")
+                tests=signed_in(user, role), note=f"Set {code_var} to the six digits on Arman's 'Kavach approvals' entry just before sending.")
 
 
 def ask(sql, purpose=None, backend="{{database}}"):
@@ -125,7 +126,7 @@ FOLDERS = [
 
 collection = {
     "info": {"name": "Kavach: smart data masking (BFSI-01)",
-             "description": "Run the folders in order. In folder 1, type the six digits on Arman's authenticator into arman_code, approval_code and approval_code_2 just before each request. `database` can be sqlite, postgres or mysql (cards columns need quotes in PostgreSQL).",
+             "description": "Run the folders in order. In folder 1, type the six digits on Arman's authenticator into arman_code, and those on his 'Kavach approvals' entry (Access page) into approval_code and approval_code_2, just before each request. `database` can be sqlite, postgres or mysql (cards columns need quotes in PostgreSQL).",
              "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"},
     "variable": [{"key": "base", "value": "http://127.0.0.1:8765"}, {"key": "database", "value": "sqlite"}]
     + [{"key": k, "value": ""} for k in ("arman_code", "approval_code", "approval_code_2", "support_password",

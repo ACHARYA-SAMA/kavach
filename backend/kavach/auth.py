@@ -13,6 +13,7 @@ import hashlib
 import hmac
 import secrets
 import struct
+import threading
 import time
 from collections import defaultdict, deque
 from functools import lru_cache
@@ -68,6 +69,11 @@ def verify(token: str | None) -> dict[str, Any] | None:
     return {**user, "via": how} if user else None
 
 
+def fingerprint(token: str) -> str:
+    """What is kept of a session that was signed out: enough to refuse it, not enough to use it."""
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
 # ---------------------------------------------------------------- one-time codes (RFC 6238)
 def code_at(secret: str, step: int) -> str:
     mac = hmac.new(base64.b32decode(secret), struct.pack(">Q", step), hashlib.sha1).digest()
@@ -79,6 +85,8 @@ def matching_step(secret: str, code: str, now: float | None = None) -> int | Non
     """The time step a code belongs to, allowing one step of clock drift either way."""
     step = int((now if now is not None else time.time()) // STEP_S)
     code = "".join(code.split())
+    if not (code.isascii() and code.isdigit() and len(code) == 6):    # compare_digest raises on non-ASCII text
+        return None
     return next((s for s in (step, step - 1, step + 1) if hmac.compare_digest(code_at(secret, s), code)), None)
 
 
@@ -86,9 +94,16 @@ def new_secret() -> str:
     return base64.b32encode(secrets.token_bytes(20)).decode()
 
 
-def link(username: str, secret: str) -> str:
+def link(username: str, secret: str, issuer: str = ISSUER) -> str:
     """What the QR code holds. Authenticator apps show it as 'Kavach (username)'."""
-    return f"otpauth://totp/{quote(ISSUER)}:{quote(username)}?secret={secret}&issuer={quote(ISSUER)}&digits=6&period={STEP_S}"
+    return f"otpauth://totp/{quote(issuer)}:{quote(username)}?secret={secret}&issuer={quote(issuer)}&digits=6&period={STEP_S}"
+
+
+def approval_secret(secret: str) -> str:
+    """A second secret, made from an Admin's own, for the codes they read out to approve someone else's sign-in. Codes
+    from the sign-in secret only ever sign the Admin in: a code read out to a Teller must not be one that would let the
+    Teller sign in as the Admin. One-way, so the approval codes say nothing about the sign-in codes."""
+    return base64.b32encode(hmac.new(base64.b32decode(secret), b"kavach/approvals/v1", hashlib.sha1).digest()).decode()
 
 
 def _vault() -> Fernet:
@@ -135,24 +150,28 @@ def password_digest(password: str, salt: bytes) -> bytes:
 # ---------------------------------------------------------------- slowing down guessing
 # shortcut: counted per process; behind several workers, move this to the state store or a shared cache
 _misses: dict[str, deque] = defaultdict(deque)
+_misses_lock = threading.Lock()      # sign-in handlers run on a thread pool
 
 
 def locked(username: str, where: str) -> bool:
     """Counted per address, so a stranger's wrong codes never lock the Admin out, with a ceiling over all addresses:
     100 guesses at a six-digit code in five minutes is about 1 chance in 3,000."""
-    q, now = _misses.get(username) or deque(), time.time()
-    while q and now - q[0][0] > TRIES_WINDOW_S:
-        q.popleft()
-    return len(q) >= TRIES_ANYWHERE or sum(w == where for _, w in q) >= TRIES
+    with _misses_lock:
+        q, now = _misses.get(username) or deque(), time.time()
+        while q and now - q[0][0] > TRIES_WINDOW_S:
+            q.popleft()
+        return len(q) >= TRIES_ANYWHERE or sum(w == where for _, w in q) >= TRIES
 
 
 def missed(username: str, where: str) -> None:
-    if len(_misses) > 5000:      # made-up usernames must not fill the memory
-        for name in [n for n, q in list(_misses.items()) if not q or time.time() - q[-1][0] > TRIES_WINDOW_S]:
-            _misses.pop(name, None)
-    _misses[username].append((time.time(), where))
+    with _misses_lock:
+        if len(_misses) > 5000:      # made-up usernames must not fill the memory
+            for name in [n for n, q in list(_misses.items()) if not q or time.time() - q[-1][0] > TRIES_WINDOW_S]:
+                _misses.pop(name, None)
+        _misses[username].append((time.time(), where))
 
 
 def forgive(username: str, where: str | None = None) -> None:
     """Forget the misses from one address, or from everywhere."""
-    _misses[username] = deque(m for m in _misses.get(username, ()) if where and m[1] != where)
+    with _misses_lock:
+        _misses[username] = deque(m for m in _misses.get(username, ()) if where and m[1] != where)

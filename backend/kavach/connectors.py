@@ -2,6 +2,7 @@
 a query that slipped past the SQL checks could not change a row."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import sqlite3
 import threading
@@ -110,22 +111,20 @@ class Backend:
                 cur.close()
                 if self.key == "sqlite":
                     raw.set_progress_handler(None, 0)
-                try:
+                with contextlib.suppress(Exception):      # a read-only transaction has nothing to undo
                     raw.rollback()
-                except Exception:  # noqa: BLE001
-                    pass
         truncated = len(rows) > max_rows
         return cols, [tuple(r) for r in rows[:max_rows]], truncated
 
     def sample(self, table: str, n: int) -> tuple[list[str], list[tuple]]:
         q = quote(self.key, table)
-        cols, rows, _ = self.run(f"SELECT * FROM {q} ORDER BY {RANDOM_FN[self.key]} LIMIT {int(n)}", n)
+        cols, rows, _ = self.run(f"SELECT * FROM {q} ORDER BY {RANDOM_FN[self.key]} LIMIT {int(n)}", n)  # nosec B608  # names pass through quote(), values are bound
         return cols, rows
 
     def non_null_sample(self, table: str, column: str, n: int) -> list[Any]:
         qt, qc = quote(self.key, table), quote(self.key, column)
         _, rows, _ = self.run(
-            f"SELECT {qc} FROM {qt} WHERE {qc} IS NOT NULL ORDER BY {RANDOM_FN[self.key]} LIMIT {int(n)}", n)
+            f"SELECT {qc} FROM {qt} WHERE {qc} IS NOT NULL ORDER BY {RANDOM_FN[self.key]} LIMIT {int(n)}", n)  # nosec B608  # names pass through quote(), values are bound
         return [r[0] for r in rows]
 
     def lookup(self, table: str, column: str, key_column: str, key: str) -> list[Any]:
@@ -138,7 +137,7 @@ class Backend:
             raw = conn.connection.driver_connection
             cur = raw.cursor()
             try:
-                cur.execute(f"SELECT {quote(self.key, column)} FROM {quote(self.key, table)} "
+                cur.execute(f"SELECT {quote(self.key, column)} FROM {quote(self.key, table)} "  # nosec B608  # names pass through quote(), values are bound
                             f"WHERE {quote(self.key, key_column)} = {mark}", (key,))
                 return [r[0] for r in cur.fetchmany(3)]
             finally:
@@ -150,12 +149,12 @@ class Backend:
 
     def distinct(self, table: str, column: str) -> list[str]:
         qt, qc = quote(self.key, table), quote(self.key, column)
-        _, rows, _ = self.run(f"SELECT DISTINCT {qc} FROM {qt} WHERE {qc} IS NOT NULL", 1_000_000)
+        _, rows, _ = self.run(f"SELECT DISTINCT {qc} FROM {qt} WHERE {qc} IS NOT NULL", 1_000_000)  # nosec B608  # names pass through quote(), values are bound
         return [str(r[0]) for r in rows]
 
     def null_rate(self, table: str, column: str) -> float:
         qt, qc = quote(self.key, table), quote(self.key, column)
-        _, rows, _ = self.run(f"SELECT COUNT(*), COUNT({qc}) FROM {qt}", 1)
+        _, rows, _ = self.run(f"SELECT COUNT(*), COUNT({qc}) FROM {qt}", 1)  # nosec B608  # names pass through quote(), values are bound
         total, filled = rows[0]
         return 0.0 if not total else round(1 - filled / total, 4)
 
@@ -166,7 +165,7 @@ class Backend:
         with self.engine().connect() as conn:
             cur = conn.connection.driver_connection.cursor()
             try:
-                cur.execute(f"SELECT * FROM {q}")
+                cur.execute(f"SELECT * FROM {q}")  # nosec B608  # names pass through quote(), values are bound
                 while True:
                     batch = cur.fetchmany(5000)
                     if not batch:

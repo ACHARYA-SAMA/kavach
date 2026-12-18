@@ -6,21 +6,31 @@ import math
 import re
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from decimal import Decimal
-from typing import Any, Callable
+from typing import Any
 
 from . import connectors, purposes, settings
+from . import scope as scoping
 from .detectors import COMMON_NAMES, FREE_TEXT, PII_HIGH, PII_MEDIUM, PSEUDO, TAGS, doubt, label_of, name_words, said
 from .exitcheck import ExitCheck
 from .lineage import Analysis, Output, QueryRejected, analyze, computed
 from .masking import CLEAR, REDACT, SCRUB, STRICTNESS, Masker
 from .risk import Reidentification
-from . import scope as scoping
 from .store import Store
 
 IDENTIFYING = {PII_HIGH, PII_MEDIUM, PSEUDO}
 RELEASABLE_IN_AGGREGATE = {"FINANCIAL_CONFIDENTIAL", "QUASI_IDENTIFIER", ""}
+
+
+def text_rules(policy: dict, role: str, purpose: purposes.Purpose | None) -> dict[str, str]:
+    """How each kind of value found inside free text is masked: by the policy, and never looser than REDACT for a kind
+    the purpose doesn't need, the same rule columns follow."""
+    rules = {t: policy.get(t, {}).get(role, REDACT) for t in TAGS}
+    if role != "Admin" and purpose is not None:
+        rules = {t: s if t in purpose.needs or STRICTNESS[s] >= STRICTNESS[REDACT] else REDACT for t, s in rules.items()}
+    return rules
 
 
 def effective_tag(entry: dict | None, role: str) -> str:
@@ -77,11 +87,20 @@ def _jsonable(v: Any) -> Any:
     return v
 
 
-def _person_keys(catalog: dict) -> dict[str, str]:
-    """Per table, the column that says whose row it is: the customer key, else the account number."""
-    keys: dict[str, str] = {}
+def _person_keys(catalog: dict) -> dict[str, Any]:
+    """Per table, the column that says whose row it is: the customer key, else the account number, looked up in the
+    table that says which customer owns each account (one person may hold several accounts)."""
+    keys: dict[str, Any] = {}
     for detector in ("ACCOUNT_NUMBER", "CUSTOMER_ID"):
         keys.update({t: e["column"] for (t, _), e in catalog.items() if e["detector"] == detector})
+    owners = {t: (e["table"], e["column"]) for (t, _), e in catalog.items()
+              if e["detector"] == "CUSTOMER_ID" and any(o == t and f["detector"] == "ACCOUNT_NUMBER"
+                                                         for (o, _), f in catalog.items())}
+    for t, (table, owner) in sorted(owners.items())[:1]:
+        account = next(f["column"] for (o, _), f in catalog.items() if o == t and f["detector"] == "ACCOUNT_NUMBER")
+        for k, col in list(keys.items()):
+            if k != t and catalog.get((k, col.lower()), {}).get("detector") == "ACCOUNT_NUMBER":
+                keys[k] = (col, table, account, owner)
     return keys
 
 
@@ -94,7 +113,7 @@ def _coarsen(v: Any) -> Any:
         return v
     if x == 0 or x != x:
         return 0
-    digits = 2 - int(math.floor(math.log10(abs(x))))
+    digits = 2 - math.floor(math.log10(abs(x)))
     r = round(x, digits)
     return int(r) if digits <= 0 else r
 
@@ -129,7 +148,8 @@ class MaskingEngine:
         return self.masker.scrub(text, {t: REDACT for t in TAGS}, self.known_names(backend, catalog))[0]
 
     # ------------------------------------------------------------ guard
-    def guard(self, analysis: Analysis, role: str, catalog: dict, backend: connectors.Backend) -> Guard:
+    def guard(self, analysis: Analysis, role: str, catalog: dict, backend: connectors.Backend,
+              hides: Callable[[str, str], bool]) -> Guard:
         g = Guard()
         typed = 0
         for use in analysis.uses:
@@ -145,6 +165,13 @@ class MaskingEngine:
                 continue
             ident = f"{use.table}.{use.column}"
             label = said(entry["detector"] if entry else None)
+            if use.clause == "link":
+                if hides(use.table, use.column) and not hides(*use.other):
+                    g.blocked = True
+                    g.flags.append({"level": "block", "code": "SEARCH_ORACLE",
+                                    "message": f"Matching {ident} with {'.'.join(use.other)}, which you can see, would show someone's "
+                                               f"{label} wherever the two are equal."})
+                continue
             if use.clause == "group" and not use.bare and (tag in (PII_HIGH, PII_MEDIUM) or tag == PSEUDO and role == "Analyst"):
                 g.blocked = True
                 g.flags.append({"level": "block", "code": "SEARCH_ORACLE",
@@ -262,7 +289,8 @@ class MaskingEngine:
                 if s.agg == "count":
                     reasons.append("COUNT reveals no values")
                     continue
-                if s.agg == "stat" and s.direct and guard.aggregate_release and role != "Admin" and tag in RELEASABLE_IN_AGGREGATE:
+                if (s.agg == "stat" and s.direct and guard.aggregate_release and role != "Admin" and tag in RELEASABLE_IN_AGGREGATE
+                        and tag in purpose.needs):
                     reasons.append("shown only for 5+ people, rounded to 3 significant figures")
                     coarsen = True
                     continue
@@ -288,8 +316,9 @@ class MaskingEngine:
         return plans
 
     def mask_rows(self, rows: list[tuple], plans: list[ColumnPlan], role: str, policy: dict,
-                  names: frozenset[str] = frozenset()) -> tuple[list[list[Any]], dict[str, list], int]:
-        text_policy = {t: policy.get(t, {}).get(role, REDACT) for t in TAGS}
+                  names: frozenset[str] = frozenset(), purpose: purposes.Purpose | None = None
+                  ) -> tuple[list[list[Any]], dict[str, list], int]:
+        text_policy = text_rules(policy, role, purpose)
         out, spans, masked = [], {}, 0
         for r, row in enumerate(rows):
             new = []
@@ -313,7 +342,7 @@ class MaskingEngine:
             out.append(new)
         return out, spans, masked
 
-    def _suppress(self, analysis: Analysis, plans: list[ColumnPlan], rows: list[list[Any]], groups: "Groups | None",
+    def _suppress(self, analysis: Analysis, plans: list[ColumnPlan], rows: list[list[Any]], groups: Groups | None,
                   ) -> tuple[int, list[dict[str, str]]]:
         """Hide totals that are about too few people. Works on already masked rows, in place."""
         hidden, small, flags = 0, 0, []
@@ -386,7 +415,7 @@ class MaskingEngine:
         pipeline += [{"step": "parse", "ms": analysis.parse_ms}, {"step": "trace", "ms": analysis.trace_ms}]
 
         t1 = time.perf_counter()
-        guards = {r: self.guard(analysis, r, catalog, backend) for r in roles}
+        guards = {r: self.guard(analysis, r, catalog, backend, self.hides(r, catalog, policy, chosen[r])) for r in roles}
         pipeline.insert(1, {"step": "check", "ms": ms(t1)})
         if all(g.blocked for g in guards.values()):
             flags = guards[roles[0]].flags
@@ -454,7 +483,7 @@ class MaskingEngine:
             t2 = time.perf_counter()
             plans = self.plan(analysis, r, catalog, policy, g, names, chosen[r])
             known = self.known_names(backend, catalog) if any(p.strategy == SCRUB for p in plans) else frozenset()
-            masked_rows, spans, masked_cells = self.mask_rows(rows, plans, r, policy, known)
+            masked_rows, spans, masked_cells = self.mask_rows(rows, plans, r, policy, known, chosen[r])
             flags = list(g.flags)
             risk = None
             if r != "Admin":
@@ -470,7 +499,7 @@ class MaskingEngine:
                                                 "identifier. Nothing was shown and the attempt was reported."})
                     views[r] = {"blocked": True, "flags": flags}
                     continue
-                text_policy = {t: policy.get(t, {}).get(r, REDACT) for t in TAGS}
+                text_policy = text_rules(policy, r, chosen[r])
                 # k is counted against whole tables, which a scoped user may not read: left out for them
                 risk = None if scope is not None else self.reid.measure(backend, catalog, plans, masked_rows, lambda v, p: self.masker.apply(
                     _jsonable(v), p.strategy, p.kind, text_policy=text_policy)[0] if p.strategy != CLEAR else _jsonable(v))

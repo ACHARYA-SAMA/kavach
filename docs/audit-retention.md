@@ -2,7 +2,7 @@
 
 ## What is written down
 
-Every question, refusal and break-glass step is one row in `audit` (in `backend/state/kavach_state.db`, never committed).
+Every question, refusal, break-glass step, sign-in, failed sign-in and Admin change (rules, tags, assignments, passwords) is one row in `audit` (in `backend/state/kavach_state.db`, never committed).
 
 | Kept | Not kept |
 |---|---|
@@ -17,7 +17,8 @@ Break-glass (`breakglass` table):
 - The record key is kept only while the request can still be used (pending, or approved and not expired). It is dropped when
   the request is denied, revoked or runs out. A keyed fingerprint (`key#…`, HMAC with `KAVACH_SECRET`) stays, so an auditor can
   see that two requests were about the same record without seeing which.
-- The reason and the Admin's note are stored with every identifier and known name redacted (the free-text scrubber).
+- The reason and the Admin's note are stored with the record key, every identifier and every known name
+  taken out (the free-text scrubber).
 - The audit trail names the field and the fingerprint, never the key or the reason.
 
 `GET /api/audit`, `GET /api/breakglass` and the compliance report all read through the same rules.

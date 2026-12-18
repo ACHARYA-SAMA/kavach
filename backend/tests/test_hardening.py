@@ -48,10 +48,10 @@ RAVI = token("support_ravi")
 
 
 def approval() -> str:
-    """The code on Anita's authenticator now. Each code approves one sign-in, so tests that need several in one
+    """The code on Anita's 'Kavach approvals' entry now. Each code approves one sign-in, so tests that need several in one
     30-second window start her approvals afresh; test_an_approval_code_works_once checks the rule itself."""
     api.store._db.execute("UPDATE totp SET approval_step=0 WHERE username='admin_anita'")
-    return auth.code_at(ANITA_KEY, int(time.time() // auth.STEP_S))
+    return auth.code_at(auth.approval_secret(ANITA_KEY), int(time.time() // auth.STEP_S))
 
 
 def password_for(username: str) -> str:
@@ -174,6 +174,28 @@ def test_an_approval_code_works_once():
     assert staff_login("analyst_kavya", pw, code).status_code == 200
     assert staff_login("analyst_kavya", pw, code).status_code == 401
     auth.forgive("analyst_kavya")
+
+
+def test_a_code_read_out_to_approve_someone_cannot_sign_in_as_the_admin():
+    """The approval code is read aloud to a Teller. If it were the Admin's sign-in code, the Teller could use it to
+    sign in as the Admin instead. The two come from different secrets."""
+    step = int(time.time() // auth.STEP_S)
+    approve = auth.code_at(auth.approval_secret(ANITA_KEY), step)
+    if approve not in {auth.code_at(ANITA_KEY, s) for s in (step - 1, step, step + 1)}:     # 1 in 333,000 they coincide
+        assert login("admin_anita", approve).status_code == 401
+    auth.forgive("admin_anita")
+    pw = password_for("support_joseph")
+    api.store._db.execute("UPDATE totp SET approval_step=0 WHERE username='admin_anita'")
+    assert staff_login("support_joseph", pw, auth.code_at(ANITA_KEY, step)).status_code == 401     # sign-in code: no
+    auth.forgive("support_joseph")
+    assert staff_login("support_joseph", pw).status_code == 200
+
+
+def test_only_an_admin_gets_the_approvals_qr_and_it_holds_the_approvals_secret():
+    assert client.get("/api/totp/approvals", headers=RAVI).status_code == 403
+    r = client.get("/api/totp/approvals", headers=ANITA).json()
+    assert r["link"].startswith("otpauth://totp/Kavach%20approvals:admin_anita?secret=" + auth.approval_secret(ANITA_KEY))
+    assert ANITA_KEY not in r["link"] and r["qr"]
 
 
 def test_taking_back_or_replacing_a_password_ends_its_sessions_at_once():

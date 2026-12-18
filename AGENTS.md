@@ -9,20 +9,20 @@ Hackathon entry for **ZENITH '26, BFSI-01: Smart Data Masking System for PII Pro
 (https://www.zenith2k26.tech/problem-statements/?id=BFSI-01). Fictional Saffron Bank, synthetic data, 9 tables, 129,260 rows.
 Judged on: an automated PII scanner, a masking engine on at least two databases, and an interactive demo.
 
-## Status (18 December 2026)
+## Status (19 December 2026)
 
 Done and checked on the Windows laptop:
-- AWS: live at http://3.108.119.191 (EC2 t3.micro, ap-south-1, Elastic IP, SQLite only, plain HTTP). Image in ECR
-  `kavach:latest`, built for linux/amd64; the server pulls it on boot. Python versions pinned in `backend/constraints.txt`.
-  The running server still has the version from before the sign-in changes below until its image is rebuilt and pushed.
-- Engine, API, CLI: 377 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
+- AWS: an old build sits behind a firewall (EC2, SQLite only, plain HTTP) and is not used for the demo. Don't open it up
+  before its image is rebuilt and it has HTTPS. Python versions pinned in `backend/constraints.txt`.
+- Engine, API, CLI: 451 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
 - Branch staff (`teller`, `manager`): only customers whose home branch is the `branch` column of `data/staff.csv`. A Manager
   decides break-glass requests of Tellers in the same branch, never their own (`breakglass.may_decide`). Compare stays at the
   problem statement's three roles (`store.COMPARED`).
 - No demo mode. Five accounts in `data/staff.csv`: `arman` (Admin) signs in with
   an authenticator (set up with `kavach enroll arman`); everyone else signs in with a 12-hour temporary password Arman
-  makes on the Access page plus the code on Arman's authenticator at that moment. Several people can be signed in on one
-  device; the top bar switches. Tokens only in the Authorization header; the audit trail and report keep no values
+  makes on the Access page plus the code on Arman's second authenticator entry, **Kavach approvals** (QR on the Access page, `auth.approval_secret`).
+  His sign-in code never approves anyone. Several people can be signed in in one browser tab; the top bar switches, and the
+  sessions end with the tab. Tokens only in the Authorization header; the audit trail and report keep no values
   (`trail.py`, `docs/audit-retention.md`); Support limited to assigned customers (`scope.py`).
 - Front page: a WebGL cloth printed with masked values hangs over the sign-in desk; grab it and it tears (`toon/Cloth.tsx`).
   Motion across every page, all of it off under reduced motion (`styles/motion.css`).
@@ -34,8 +34,8 @@ Done and checked on the Windows laptop:
 
 Not done:
 - HTTPS, and PostgreSQL/MySQL in the cloud (both deliberately skipped).
-- Red-team on PostgreSQL and MySQL: the 18 December passes on the engine and on sign-in ran on SQLite only. What they found
-  (names before emoji, locking the Admin out) is fixed and tested.
+- An outside security audit. Our own passes (18 and 19 December) ran on SQLite and PostgreSQL, with MySQL through the tests. Everything
+  they found is fixed and tested, or listed in `SECURITY.md`.
 
 ## Commands
 
@@ -79,7 +79,7 @@ backend/kavach/
   scanner.py detectors.py   tags from headers and values; text patterns, name words, addresses, doubt()
   masking.py connectors.py store.py auth.py settings.py views.py report.py cli.py
 backend/tests/   test_kavach.py (engine), test_features.py (databases, break-glass, scores, report, CLI),
-                 test_branch.py (Tellers and Managers), test_leaks.py (blank cells, errors, row counts, guessing, weak secrets)
+                 test_audit.py (the 19 December audit), test_branch.py (Tellers and Managers), test_leaks.py (blank cells, errors, row counts, guessing, weak secrets)
 frontend/art/    iso.mjs (colour isometric kit), machine.mjs (the hero), spots.mjs (one picture per page), build.mjs
 frontend/src/
   desk.tsx       all shared state: badge, database, purpose, question, answer. Pages and the tour use only this
@@ -112,7 +112,8 @@ frontend/src/
    Support and branch staff may look up whole values typed as text (`MAX_TYPED` a query, `MAX_LOOKUPS` in 15 minutes, noted), never
    values worked out in the query, and not search inside them. Sorting by PII is blocked (Support may sort by a plain
    contact column). Free text is searchable only for
-   everyday words (`common_words`), not names, digits or `@`. Table functions, UNNEST and VALUES are refused: row counts leak.
+   everyday words (`common_words`), not names, digits or `@`. Table functions, UNNEST and VALUES are refused: row counts leak. A hidden
+   column links only to columns hidden from the same role (`_links`): equality with a visible one would show it.
 7. The exit check assumes 1 to 6 can be fooled. Keep it independent of lineage.
 8. Database error text goes to Admins only. Connections are read-only in the database.
 9. Break-glass returns one value from its own endpoint. Never let a grant change what a query returns.
@@ -122,8 +123,8 @@ frontend/src/
 11. Nothing the user typed or a database said is written to the audit trail: `Store.log` stores `trail.statement(sql)` (values and
     made-up names replaced) and
     `trail.flags()`. Rows with `scrubbed = 0` go through `trail.older()` on every read.
-12. A username alone never signs anyone in. Admins: authenticator code. Everyone else: temporary password plus an Admin's
-    current code (`/api/login`). A session from a temporary password is checked against the password on every request.
+12. A username alone never signs anyone in. Admins: authenticator code. Everyone else: temporary password plus a code
+    from an Admin's approvals entry (`/api/login`). Signing out ends the session on the server (`signed_out`). A session from a temporary password is checked against the password on every request.
 
 Change the engine only with a test that asserts on **what the role is shown**, on every database that applies.
 Known names and identifiers are read once per process: restart after a bulk load.
