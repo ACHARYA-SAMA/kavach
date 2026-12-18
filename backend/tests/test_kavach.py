@@ -619,3 +619,18 @@ def test_doubtful_scrubbing_says_so():
     assert doubt("pls block my card 4012-XXXX-XXXX-8679") is None
     score, why = doubt("ref 99887766 and my name is blorp")
     assert score == 0.6 and "long number" in why and "name cue" in why
+
+
+def test_catalog_waits_for_a_running_scan_instead_of_returning_half():
+    # CI caught /api/catalog answering while the startup scan was still saving column by column
+    import threading
+    import time
+    from kavach import api
+    client.get("/api/catalog?backend=sqlite", headers=ADMIN)      # catalog exists, as after the first saved column
+    lock = api._scan_locks.setdefault("sqlite", threading.Lock())
+    lock.acquire()
+    threading.Timer(0.5, lock.release).start()
+    t0 = time.monotonic()
+    cat = client.get("/api/catalog?backend=sqlite", headers=ADMIN).json()
+    assert time.monotonic() - t0 >= 0.4
+    assert any(c["column"] == "col_7" and c["tag"] == "PII_HIGH" for c in cat)
