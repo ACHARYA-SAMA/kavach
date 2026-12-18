@@ -23,7 +23,7 @@ wrapping the column in a function.
 | **Dynamic masking engine** on at least two databases, by role, at query time | One engine for SQLite, PostgreSQL 16 and MySQL 8. Traces each output column to its source, then masks | [`lineage.py`](backend/kavach/lineage.py), [`engine.py`](backend/kavach/engine.py), [`masking.py`](backend/kavach/masking.py) | `test_every_database_gives_the_same_masked_answer`, `test_support_sees_partial_analyst_sees_tokens` |
 | **Roles**: Admin full, Support partial (`4111-XXXX-XXXX-1111`), Analyst redacted or hashed | Exactly that by default, editable per tag, plus Teller and Branch Manager | [`store.py`](backend/kavach/store.py) (`DEFAULT_POLICY`) | `test_partial_formats`, `test_branch.py` |
 | **Raw data left intact** | Single SELECT only, read-only database sessions, and a fingerprint of every table | [`connectors.py`](backend/kavach/connectors.py) | `test_database_stays_intact`, `test_connections_are_read_only_without_the_parser` |
-| **Interactive demonstration** | Web console, command line, Postman collection, OpenAPI page at `/docs` | [`frontend/`](frontend), [`cli.py`](backend/kavach/cli.py) | Screenshots below, `test_cli_masks_like_the_api` |
+| **Interactive demonstration** | Web console, command line, Postman collection, OpenAPI page at `/docs` | [`frontend/`](frontend), [`cli.py`](backend/kavach/cli.py) | [Screenshots](docs/screenshots/after), `test_cli_masks_like_the_api` |
 
 ## Check it in two minutes
 
@@ -145,6 +145,8 @@ KAVACH_BACKENDS=sqlite backend/.venv/bin/python -m uvicorn kavach.api:app --app-
 Open http://localhost:8765. **Windows:** the same installs with `py -3.13 -m venv .venv`, `.venv\Scripts\python.exe` and `npm.cmd`,
 then `powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -SqliteOnly`. Leave out `-SqliteOnly` for all three databases
 (needs Docker inside WSL and the `.env` file below).
+
+**Mac, with PostgreSQL too:** `brew install postgresql@16`, then `scripts/start.sh`.
 
 **All three databases, in Docker:**
 
