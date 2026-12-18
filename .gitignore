@@ -9,3 +9,6 @@ backend/state/
 frontend/dist/
 .env
 *.key
+
+# PostgreSQL made by scripts/start.sh
+.pgdata/
