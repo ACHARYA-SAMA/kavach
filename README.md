@@ -1,22 +1,161 @@
 # Kavach कवच
 
-**One question. Three badges. Three different answers.** A bank's private data goes in; what comes out depends on who's asking,
-and the stored data never changes.
+[![ci](https://github.com/ACHARYA-SAMA/kavach/actions/workflows/ci.yml/badge.svg)](https://github.com/ACHARYA-SAMA/kavach/actions/workflows/ci.yml)
 
-Built for ZENITH '26, problem BFSI-01 (Smart Data Masking System for PII Protection). *Kavach* is Hindi for armour. The robot is
-Dhaal (ढाल, shield).
+**Kavach is a role-based data masking proxy.** It sits between a bank's staff and its databases, finds personal data on its own,
+and masks every answer to fit who is asking and why. The stored data is never changed and never copied.
 
-![Dhaal, the Masking Machine: cards go in on a belt and three versions come out through three pipes](docs/screenshots/after/01-front-door.png)
+Built for **ZENITH '26, problem BFSI-01: Smart Data Masking System for PII Protection**. *Kavach* is Hindi for armour.
 
 ![The same customer seen by an Admin, a Support agent and an Analyst](docs/screenshots/after/04-compare.png)
 
-| What the problem asks for | Where to see it |
-|---|---|
-| **Automated PII scanner** that tags fields from headers and sampled values | **Catalog** page, `kavach scan`. 51 of 120 columns tagged in about 2 seconds, at startup, in the background |
-| **Dynamic masking engine** on at least two databases, by role, raw data untouched | **Ask** page, `kavach query`. SQLite, PostgreSQL 16 and MySQL 8, with a button that proves they agree |
-| **Interactive demo** where evaluators switch roles | Web console (sign each role in, switch in the top bar), command line, Postman collection, OpenAPI page |
+## The problem
 
-## Who signs in, and how
+Bank staff and analysts query live customer data, and most can see far more than their job needs. Copying a masked database for
+each team goes stale and is one more thing to leak. Masking by column name misses a PAN stored under `col_7`, and is beaten by
+wrapping the column in a function.
+
+## What was asked, and where it is
+
+| BFSI-01 asks for | What Kavach does | Code | Proved by |
+|---|---|---|---|
+| **Automated PII scanner**: headers and sampled values, pattern matching, tags like `PII_HIGH` and `FINANCIAL_CONFIDENTIAL` | Background scan at startup. Tags 51 of 120 columns with a confidence score and written evidence | [`scanner.py`](backend/kavach/scanner.py), [`detectors.py`](backend/kavach/detectors.py) | `test_scanner_finds_pan_behind_meaningless_header`, `test_cards_in_a_reference_column_are_found_and_masked` |
+| **Dynamic masking engine** on at least two databases, by role, at query time | One engine for SQLite, PostgreSQL 16 and MySQL 8. Traces each output column to its source, then masks | [`lineage.py`](backend/kavach/lineage.py), [`engine.py`](backend/kavach/engine.py), [`masking.py`](backend/kavach/masking.py) | `test_every_database_gives_the_same_masked_answer`, `test_support_sees_partial_analyst_sees_tokens` |
+| **Roles**: Admin full, Support partial (`4111-XXXX-XXXX-1111`), Analyst redacted or hashed | Exactly that by default, editable per tag, plus Teller and Branch Manager | [`store.py`](backend/kavach/store.py) (`DEFAULT_POLICY`) | `test_partial_formats`, `test_branch.py` |
+| **Raw data left intact** | Single SELECT only, read-only database sessions, and a fingerprint of every table | [`connectors.py`](backend/kavach/connectors.py) | `test_database_stays_intact`, `test_connections_are_read_only_without_the_parser` |
+| **Interactive demonstration** | Web console, command line, Postman collection, OpenAPI page at `/docs` | [`frontend/`](frontend), [`cli.py`](backend/kavach/cli.py) | Screenshots below, `test_cli_masks_like_the_api` |
+
+## Check it in two minutes
+
+No Docker, database server or sign-in needed: the SQLite bank is in the repo. Needs Python 3.11 or newer.
+
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/python -m pip install -c constraints.txt -e ".[dev]"
+
+.venv/bin/kavach scan                 # tags every column and says why
+.venv/bin/kavach compare              # one customer as Admin, Support and Analyst
+.venv/bin/kavach query --as support "SELECT substr(CARD_NO, 1, 19) AS harmless FROM cards LIMIT 3"   # an attack: redacted
+.venv/bin/kavach query --as analyst "DELETE FROM customers"                                          # refused
+.venv/bin/kavach verify               # a fingerprint of all nine tables
+.venv/bin/python -m pytest -q         # the test suite
+```
+
+On Windows use `.venv\Scripts\` instead of `.venv/bin/`. `kavach compare` prints:
+
+```
+field         Admin             Support           Analyst
+customer_id   CIF-007IS5OP      CIF-007IS5OP      tok_9f41988f5697
+cust_nm       Sukhwinder Gill   S▓▓▓▓▓▓▓▓▓ G▓▓▓   [PERSON_NAME]
+mob_no        +91-9999981099    +91-▓▓▓▓▓▓1099    [PHONE]
+dob_dt        1982-09-25        1982-▓▓-▓▓        [DOB]
+pan_no        OFSPG0000G        ▓▓▓▓▓▓000G        tok_170ac324f68d
+aadhaar_no    2511 2909 9946    ▓▓▓▓ ▓▓▓▓ 9946    tok_0468dd0e4685
+```
+
+## How it works
+
+```mermaid
+flowchart LR
+  Q[Your SQL] --> P[Read<br/>parse in the database's grammar]
+  P --> C[Check<br/>one SELECT, bank tables, no guessing]
+  C --> T[Trace<br/>every column back to its table]
+  T --> R[Run<br/>read-only connection]
+  R --> M[Mask<br/>tag x role x purpose]
+  M --> X[Exit check<br/>no known identifier in clear]
+  X --> A[Answer]
+  S[(Scanner)] -- tags --> M
+  C -. stopped .-> D[(Audit trail)]
+  X -. held .-> D
+  A --> D
+  R <--> DB[(SQLite, PostgreSQL, MySQL)]
+```
+
+1. **Read and check.** [sqlglot](https://github.com/tobymao/sqlglot) parses the SQL in the database's own dialect. Anything but
+   one SELECT on the nine bank tables is refused. What runs is rebuilt from the parse tree, never the typed text.
+2. **Trace.** Every output column is followed through aliases, sub-queries, CTEs, unions and functions to the column it came from.
+   If it can't be traced, it is redacted.
+3. **Scope.** For Support, Teller and Manager, every table is cut down to the customers they may see before any join or total.
+4. **Mask.** The column's tag and the person's role pick the rule. The stated purpose can only make it stricter.
+5. **Exit check.** Clear cells are compared with keyed digests of the identifiers the bank stores. One match holds the answer.
+
+**Built with:** Python, FastAPI, sqlglot and SQLAlchemy; React, TypeScript and Vite. Kavach keeps its own tags, rules, approvals
+and audit trail in a separate SQLite file, never in the bank's tables.
+
+## How the scanner decides
+
+It uses rules, not a machine-learning model, so every tag comes with a reason an auditor can read, the same data gets the same
+treatment, and no customer data leaves the machine.
+
+- **Header:** known names, abbreviations and Hinglish (`pita_nm` is a father's name).
+- **Values:** patterns over a random sample, with a Luhn check for cards, so a random 16-digit reference isn't called a card.
+- **Both together** give a confidence score. 0.60 or more is tagged; 0.35 to 0.60 goes to a person and stays masked until then.
+- **Free text** is searched inside each sentence, for names and addresses too.
+
+| Tag | Covers | Columns |
+|---|---|---|
+| `PII_HIGH` | Card, Aadhaar, PAN, SSN, account number | 8 |
+| `PII_MEDIUM` | Name, phone, email, address, birth date, card expiry, visa status | 15 |
+| `FINANCIAL_CONFIDENTIAL` | Balances, amounts, limits, income, credit score | 10 |
+| `QUASI_IDENTIFIER` | PIN or ZIP code, gender | 3 |
+| `FREE_TEXT_PII` | Notes, tickets and references with any of the above inside | 8 |
+| `PSEUDONYMOUS_ID` | Customer ID | 7 |
+
+On this data it finds 6,881 card numbers in `transactions.ref_no`, whose header says "reference", and a PAN behind `col_7`.
+
+## Who sees what
+
+| Tag | Admin | Support | Analyst | Teller | Manager |
+|---|---|---|---|---|---|
+| `PII_HIGH` | full | partial | hashed | partial | partial |
+| `PII_MEDIUM` | full | partial | redacted | partial | full |
+| `FINANCIAL_CONFIDENTIAL` | full | partial | range | partial | full |
+| `QUASI_IDENTIFIER` | full | full | range | full | full |
+| `FREE_TEXT_PII` | full | scrubbed | redacted | redacted | scrubbed |
+| `PSEUDONYMOUS_ID` | full | full | hashed | full | full |
+| **Whose records** | all | assigned customers | all | own branch | own branch |
+
+*Partial* is `4111-XXXX-XXXX-2521`. *Hashed* is `tok_655eb4d0113d` (HMAC-SHA256 with a secret key), the same for the same value, so
+counts still work. *Range* is `₹50K–1L` or `122XXX`. *Scrubbed* covers only the private words inside a sentence.
+
+## What makes it different
+
+- **It follows the value, not the column name.** Renaming a card number, or wrapping it in `substr`, doesn't unmask it.
+- **It counts people, not rows.** A sum or average is released only if at least 5 different people contribute and no one holds
+  more than 60% of it. One person repeated 60 times is still one person.
+- **A second lock at the exit**, built separately from the tracer, on the assumption that the tracer can be fooled.
+- **It covers insiders.** Tellers and Managers reach only their own branch, Support only assigned customers.
+- **Break-glass, with two people.** To see one hidden value, someone gives a reason and another person allows it for 15 minutes. A
+  Manager decides for Tellers of the same branch, never for themselves.
+- **Purpose, not just role.** Each question says why it's asked, after the purpose limitation in India's DPDP Act 2023.
+- **It says what's left to risk.** A meter shows how many of the 5,000 customers still fit each row shown.
+- **The audit trail can't leak.** It keeps who, when, why and the outcome. Typed values become `?`.
+
+## Run the web console
+
+Needs Node 22 or newer as well.
+
+```bash
+cd backend && python3 -m venv .venv && .venv/bin/python -m pip install -c constraints.txt -e ".[dev]" && cd ..
+npm --prefix frontend ci && npm --prefix frontend run build
+KAVACH_BACKENDS=sqlite backend/.venv/bin/python -m uvicorn kavach.api:app --app-dir backend --port 8765
+```
+
+Open http://localhost:8765. **Windows:** the same installs with `py -3.13 -m venv .venv`, `.venv\Scripts\python.exe` and `npm.cmd`,
+then `powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -SqliteOnly`. Leave out `-SqliteOnly` for all three databases
+(needs Docker inside WSL and the `.env` file below).
+
+**All three databases, in Docker:**
+
+```bash
+cp .env.example .env      # then set KAVACH_SECRET to a long random string
+docker compose up -d --build
+```
+
+The first start loads the data into both servers (1 to 3 minutes).
+
+### Signing in
 
 Five accounts, in `data/staff.csv`:
 
@@ -30,26 +169,26 @@ Five accounts, in `data/staff.csv`:
 
 A username alone never gets anyone in, and there is no demo mode.
 
-1. **Once, on the laptop:** from `backend`, run `.venv\Scripts\kavach enroll arman`. It prints a one-time setup code (15
+1. **Once, on the laptop:** from `backend`, run `.venv/bin/kavach enroll arman` (`.venv\Scripts\kavach` on Windows). It prints a one-time setup code (15
    minutes). On the sign-in page choose **Admin**, then *First time here? Set up your authenticator*, type `arman` and the code,
    and scan the QR code with Google or Microsoft Authenticator. Scan it on a second phone too if someone else should be able to
    approve sign-ins.
 2. **Arman signs in** with `arman` and the six digits his phone shows. He can stay signed in.
-3. On **Access**, Arman makes a temporary password for the Support desk or the Analytics desk (it lasts 12 hours and is shown
+3. On **Access**, Arman makes a temporary password for each of the others (it lasts 12 hours and is shown
    once), and presses *Give Support every open case*: Support only ever sees customers assigned to them.
 4. **Someone else signs in:** *Sign in someone else* in the top bar, or on another device. Choose **Temporary password**,
-   type `support` or `analyst`, the password, and the six digits on Arman's phone right now. Arman stays signed in; the top
+   type the username, the password, and the six digits on Arman's phone right now. Arman stays signed in; the top
    bar switches between everyone signed in on this device.
 5. Making a new password, or *Take it back*, signs that person out at once. Every sign-in is in the audit trail, with who
    approved it.
 
-## Five minutes for judges
+## A five-minute tour
 
 The front page starts under a cloth printed with masked values. Grab it and pull: it stretches, tears and falls. Or press
 **Let it drop**, or any key. Behind it is the sign-in desk.
 
 **Before the judges arrive:** sign Arman in on the demo laptop, and scan his QR code on a second phone while it is on screen: one
-lost phone otherwise locks everyone out. Sign Support and the Analyst in too if you want steps 3, 4 and 6, and press *Give Support
+lost phone otherwise locks everyone out. Sign the others in too for steps 3, 4, 6 and 7, and press *Give Support
 every open case*. Keep a recording of the demo on the laptop.
 
 **Only have 90 seconds, or no phone at hand?** As Arman, press **Show me around** (or *Take the tour* at the bottom of any page).
@@ -66,63 +205,18 @@ It needs only the Admin signed in, because *Compare three badges* masks one real
 5. **Check every database**: the same question on all three, the same masked answer.
 6. As Support, click any masked value and **Ask to see** it, with a reason. Arman allows it on the **Access** page. Support sees
    that one field for 15 minutes, and the **Audit** page records every step.
-7. *Try to break it*. As Support or the Analyst: hide a card in a function, repeat one person 60 times to fake a crowd,
+7. **The branch.** As the Teller, ask to see one PAN. Switch to the **Manager**, allow it on *Access*, and switch back. Neither can
+   reach a customer of another branch.
+8. *Try to break it*. As Support or the Analyst: hide a card in a function, repeat one person 60 times to fake a crowd,
    sort a guess in among real phone numbers, delete everything.
-8. **Catalog**: Kavach found 6,881 card numbers in `transactions.ref_no`, whose header says "reference", and a PAN behind
+9. **Catalog**: Kavach found 6,881 card numbers in `transactions.ref_no`, whose header says "reference", and a PAN behind
    `col_7`. Press *Scan again* to watch it look.
-9. **Proof**: try to change the data, then check that all nine seals are unbroken.
+10. **Proof**: try to change the data, then check that all nine seals are unbroken.
 
-## What makes it different
-
-- **It follows the value, not the name.** Every output column is traced through aliases, sub-queries, CTEs, unions and functions
-  to the table it came from. *How each column got here* shows the path.
-- **It counts people, not rows.** A sum or average is released only if at least 5 different people contribute and no one holds
-  most of it.
-- **A second lock at the exit.** Before anything leaves, every clear cell is compared with the identifiers the bank really
-  stores. If the tracer were ever fooled, the whole answer is held.
-- **Purpose, not just role.** Each question says why it's asked. A purpose can only take away. (DPDP Act 2023, purpose limitation.)
-- **Break-glass** for one field of one record, with a reason, a second person and a clock.
-- **It measures what's left.** The re-identification meter says how many of the 5,000 customers still fit each shown row.
-- **It reads Hinglish.** `pita_nm` is a father's name. Names, addresses, cards and phones are covered inside sentences, using the
-  name words the bank already stores.
-
-## Run it
-
-**Windows**, first time (Python 3.11 or newer, Node 22 or newer):
-
-```powershell
-cd backend
-py -3.13 -m venv .venv
-.venv\Scripts\python.exe -m pip install -e ".[dev]"
-cd ..\frontend
-npm.cmd ci
-npm.cmd run build
-cd ..
-powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -SqliteOnly
-```
-
-Leave out `-SqliteOnly` for all three databases (needs Docker inside WSL and a `.env` file, below). Open http://localhost:8765.
-
-**Mac or Linux**: the same steps with `python3 -m venv .venv` and `.venv/bin/python`, then
-`KAVACH_BACKENDS=sqlite backend/.venv/bin/python -m uvicorn kavach.api:app --app-dir backend --port 8765`.
-
-**Everything in Docker**:
-
-```bash
-cp .env.example .env      # then set KAVACH_SECRET to a long random string
-docker compose up -d --build
-```
-
-The first start loads the data into both servers (1 to 3 minutes).
-
-**Command line** (after the install above, from `backend`, as `.venv\Scripts\kavach` or `.venv/bin/kavach`):
+**Other commands:**
 
 ```
-kavach scan                                   tag every column
-kavach query --as support "SELECT * FROM cards LIMIT 5"
-kavach compare                                one record, three badges
 kavach parity --as analyst "SELECT ..."       every database, same answer?
-kavach verify                                 are the seals unbroken?
 kavach enroll arman                           one-time setup code for the Admin's authenticator
 kavach audit-clean [--apply]                  rewrite audit entries written before values were scrubbed
 ```
@@ -131,32 +225,6 @@ kavach audit-clean [--apply]                  rewrite audit entries written befo
 first folder signs everyone in: type the six digits on Arman's authenticator into `arman_code`, `approval_code` and
 `approval_code_2` just before each request. `node scripts/run_postman.mjs` skips that folder and makes its sessions with the
 server's secret instead.
-
-## How it works
-
-```mermaid
-flowchart LR
-  Q[Your SQL] --> P[Read<br/>parse in the database's grammar]
-  P --> C[Check<br/>one SELECT, bank tables, no guessing]
-  C --> T[Trace<br/>every column back to its table]
-  T --> R[Run<br/>read-only connection]
-  R --> M[Mask<br/>catalog tag x role x purpose]
-  M --> X[Exit check<br/>no known identifier in clear]
-  X --> A[Answer]
-  S[(Scanner)] -- tags --> M
-  C -. stopped .-> D[(Audit trail)]
-  X -. held .-> D
-  A --> D
-  R <--> DB[(SQLite, PostgreSQL, MySQL)]
-```
-
-| Rule | Looks like | Default for |
-|---|---|---|
-| partial | `4111-XXXX-XXXX-2521` | Support: identifiers, contact details, money |
-| hashed | `tok_655eb4d0113d`, the same for the same value, so joins and counts still work | Analyst: identifiers, customer keys |
-| range | `₹50K–1L`, `122XXX` | Analyst: money, PIN codes |
-| redacted | a black bar saying what was there | Analyst: names, contacts, free text |
-| scrubbed | only the private words inside a sentence are covered | Support: free text |
 
 ## Speed
 
@@ -179,10 +247,14 @@ What non-Admins can't do, with tests for each (`backend/tests`):
 - See a computed version of a protected value (`substr`, `CASE`, arithmetic, a union with literals): it is redacted.
 - Learn a hidden value by filtering, sorting, grouping, joining on an expression, `LIMIT`, `INTERSECT` or window functions.
   Support may look someone up by a whole value, which is noted in the audit trail.
-- Trust an unknown function: its output is redacted.
+- Get anything out of a function Kavach doesn't know: its output is redacted.
 
 What is still possible, on purpose or by nature:
 
+- A column the scanner judged harmless is shown in clear. The exit check catches stored identifiers in it, but not names. An Admin
+  can retag any column.
+- Branch staff can still browse their own branch, masked. Every question is logged and unusual use raises a score, but nothing
+  locks them out automatically yet. No software stops someone photographing a screen.
 - Any role can filter and sort by balances, so a patient user can bracket one. The audit trail shows it.
 - Totals are rounded to 3 significant figures. That blunts comparing two totals, but it is not differential privacy.
 - Free-text scrubbing is best effort. On this data no full name stored in a name column survives; a name the bank has never
@@ -190,7 +262,8 @@ What is still possible, on purpose or by nature:
 - The exit check can tell someone who guesses a complete identifier that it exists, at the cost of a blocked answer and a red
   flag in the audit trail.
 - The Admin signs in with a TOTP code from an authenticator app (the secret is stored encrypted with a key derived from
-  `KAVACH_SECRET`, each code is accepted once, five wrong tries lock the username for five minutes). Everyone else needs a
+  `KAVACH_SECRET`, each code is accepted once, and five wrong tries from one address lock that address out
+  for five minutes, so a stranger can't lock the Admin out). Everyone else needs a
   temporary password (stored as a salted scrypt hash, 12 hours) and the Admin's code at that moment, which approves that one
   sign-in. A session from a temporary password ends the moment the password is replaced, taken back or runs out; the Admin's
   own session can't be ended early before its 12 hours. For real use, put Kavach behind your SSO and give it a SELECT-only
@@ -201,7 +274,8 @@ What is still possible, on purpose or by nature:
   into a query become `?`, a query refused before it could be read is kept as a fixed note, a database's own error text is not
   kept, break-glass records appear as keyed fingerprints and reasons with identifiers redacted. Entries written before this
   are withheld when shown; [docs/audit-retention.md](docs/audit-retention.md) has the cleanup plan.
-- Support reads only assigned customers: every bank table in a query is cut down to them before anything is
+- Support reads only assigned customers, and Tellers and Managers only their own branch: every bank table in a query is cut down
+  to them before anything is
   joined, counted or totalled, and break-glass checks the assignment when asking and again when showing. The
   re-identification meter is left out for them, because it counts whole tables.
 - The exported database views are a second layer, not a replacement: views can't trace queries or scrub text.
@@ -211,12 +285,35 @@ It is a working aid, not a certificate.
 
 ## Tests
 
-```powershell
-cd backend
-.venv\Scripts\python.exe -m pytest -q      # 303 tests; those for PostgreSQL and MySQL skip if they aren't running
-cd ..
-node scripts/run_postman.mjs               # needs the app running
+```bash
+cd backend && .venv/bin/python -m pytest -q     # tests for PostgreSQL and MySQL skip if they aren't running
+node scripts/run_postman.mjs                    # from the repo root, with the app running: 51 checks
 node scripts/shots.mjs out scripts/audit.json   # contrast, names, sizes and overflow on every page
 ```
+
+[CI](.github/workflows/ci.yml) runs 315 tests against live SQLite, PostgreSQL 16 and MySQL 8 on every pull request, builds the
+console, builds the Docker image and runs the Postman collection against it.
+
+| File | Covers |
+|---|---|
+| [`test_kavach.py`](backend/tests/test_kavach.py) | Scanner, masks, and the attacks: each known way to trick the engine is a test |
+| [`test_features.py`](backend/tests/test_features.py) | The three databases agree, break-glass, scores, report, command line |
+| [`test_hardening.py`](backend/tests/test_hardening.py) | Sign-in, audit trail, Support's assigned customers |
+| [`test_branch.py`](backend/tests/test_branch.py) | Teller and Manager limits, and who may approve whom |
+
+## Repo map
+
+| Path | What's in it |
+|---|---|
+| `backend/kavach/` | The engine, API and command line. Start with `engine.py`, then `lineage.py` |
+| `backend/tests/` | The tests above |
+| `frontend/src/` | The console: `pages/` for screens, `toon/` for the drawn parts |
+| `data/` | The synthetic bank (SQLite file, and SQL for PostgreSQL and MySQL), the staff file |
+| `scripts/` | Start script, load test, Postman, screenshots and accessibility audit |
+| `docs/` | Design notes, audit retention plan, pitch, screenshots |
+
+## What's next
+
+Automatic lockouts when someone's score is high, the viewer's name watermarked on every page, single sign-on, and HTTPS.
 
 All data is synthetic, from the ZENITH '26 problem pack. Never call or message any phone number in it.

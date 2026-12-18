@@ -1,87 +1,76 @@
 # Kavach: the pitch (4 speakers, 6 minutes)
 
-Each speaker has about 90 seconds and one job. One laptop, one driver per part: **whoever speaks, drives**.
+Each speaker has about 90 seconds and one job. One laptop, and **whoever speaks, drives**.
 Lines in *[brackets]* are what's on screen or what to click. Lines marked **CUT** go first if the slot is 5 minutes.
+
+**The rule from round one: show the solution, don't retell the problem.** The problem gets 25 seconds. If a juror interrupts,
+answer with something on screen.
 
 | | Part | Time | Job | Suggested owner |
 |---|---|---|---|---|
-| **1** | The problem and the promise | 0:00 to 1:30 | Make the judges care, then say what we built in one line | Best storyteller |
-| **2** | Watch it mask | 1:30 to 3:00 | Show all three things the problem asks for, live | Calmest on the keyboard |
-| **3** | Try to break it | 3:00 to 4:30 | Prove it can't be tricked. This is where we win | Whoever knows the engine (lineage, exit check) |
-| **4** | Why a bank could trust it | 4:30 to 6:00 | Break-glass, audit, proof, numbers, close | Whoever knows sign-in and AWS (Reyhan built both) |
+| **1** | The promise, and the first mask | 0:00 to 1:15 | Say what we built in one line, then show it | Best storyteller |
+| **2** | How it finds and masks | 1:15 to 2:45 | The scanner and the databases, live | Calmest on the keyboard |
+| **3** | Try to break it | 2:45 to 4:15 | Prove it can't be tricked by the obvious and the sneaky | Whoever knows the engine (lineage, exit check) |
+| **4** | The insider, and the proof | 4:15 to 6:00 | The jury's question: the teller who uses it all day | Whoever knows sign-in (Reyhan) |
 
-Our three lines everyone must be able to say:
-1. **One question. Three badges. Three different answers.** And the stored data never changes.
+Three lines everyone must be able to say:
+1. **We don't mask the database. We mask the answer.**
 2. **It follows the value, not the column name.**
 3. **It counts people, not rows.**
 
 ---
 
-## Speaker 1: the problem and the promise (0:00 to 1:30)
+## Speaker 1: the promise, and the first mask (0:00 to 1:15)
 
-*[Laptop on the front page, cloth still hanging over the sign-in desk.]*
+*[Laptop on the front page, cloth still hanging over the sign-in desk. Arman is already signed in behind it.]*
 
-> Every bank in India has someone like Priya. She works the support desk. A customer calls about a blocked card, and to help
-> him she opens his record, and she sees everything: his full card number, his PAN, his Aadhaar, his date of birth, his
-> balance. She needed four digits. She got all of it. Multiply that by every support agent, every analyst running a report,
-> every intern with a database login, and you have the most common data leak in banking: not hackers, just people seeing more
-> than they need.
+> Priya works a bank's support desk. A customer calls about a blocked card. She opens his record and sees everything: card
+> number, PAN, Aadhaar, balance. She needed four digits.
 >
-> The DPDP Act 2023 says you may only use personal data for the purpose you collected it. RBI and PCI DSS say the same about
-> cards. But the data still sits in one database, and the reports still need to run.
+> We built **Kavach**, Hindi for armour. *[tear the cloth, then "Back" to Arman's desk]* It sits between the bank's people and
+> its databases. **We don't mask the database. We mask the answer**, for whoever is asking, at the moment they ask.
 
-*[Grab the cloth and tear it. Let it fall.]*
+*[Ask page. Choose "One customer, every identifier", then press "Compare three badges".]*
 
-> So we built **Kavach**: Hindi for armour. *[point at Dhaal]* And this is Dhaal, our shield.
+> One question, three badges. The Admin sees the whole person. Support sees the last four digits and the initials: enough to
+> help a caller. The Analyst sees tokens. The same customer always gets the same token, so counting still works, but the analyst
+> never learns who it is.
 >
-> **One question. Three badges. Three different answers.** An Admin sees everything, Support sees just enough to help, an
-> Analyst sees patterns but never people. And the bank's data underneath is never touched.
->
-> The problem asked for three things: a scanner that finds PII on its own, a masking engine on at least two databases, and a
-> demo where you switch roles. We built all three, on **all three** databases: SQLite, PostgreSQL and MySQL. Here's
-> [Speaker 2] to show you.
-
-**Handoff:** Speaker 2 is already at the keyboard. Arman is signed in before you start.
+> Nothing in the bank's tables changed. [Speaker 2], how did it know what to hide?
 
 ---
 
-## Speaker 2: watch it mask (1:30 to 3:00)
+## Speaker 2: how it finds and masks (1:15 to 2:45)
 
-*[Signed in as Arman, Admin. Ask page.]*
+*[Catalog page.]*
 
-> I'm signed in as the Admin. I ask one question: *[choose "One customer, every identifier"]* show me a customer. Full name,
-> PAN, Aadhaar, phone. Everything, because an Admin is allowed everything.
+> Nobody told it. When it starts, the scanner reads every column's header **and a sample of its values**. It tagged 51 of 120
+> columns in about two seconds, as `PII_HIGH`, `FINANCIAL_CONFIDENTIAL` and so on, and it can say why for each one.
 >
-> Now the same question, three badges. *[press "Compare three badges"]*
+> Look at this column. *[transactions.ref_no]* It's called "reference", so a header check would call it safe. Kavach looked
+> inside and found card numbers: **6,881 of them** in the full table. Here's a PAN behind a column called `col_7`. And `pita_nm`:
+> it reads Hinglish. That's a father's name.
 >
-> Left: the Admin. Middle: Support gets `XXXXXX000G` for the PAN, last four of the phone, the year of birth. Enough to verify
-> a caller, nothing more. Right: the Analyst gets hashed tokens. And the token is the same every time for the same customer,
-> so counts and joins still work, but the analyst never learns who it is. *[arrow key to the next customer]* Every row,
-> every customer.
+> It uses rules, not an AI model, on purpose. Patterns, plus the Luhn check that real card numbers pass. An auditor can read every
+> reason, and no customer data leaves the bank.
 
-*[Switch to Catalog.]*
+*[Rules page, two seconds only.]*
 
-> But how did it know what to mask? Nobody told it. At startup the scanner reads every column header **and samples the
-> values**. 51 of 120 columns tagged in about two seconds, as `PII_HIGH`, `FINANCIAL_CONFIDENTIAL` and so on.
->
-> And look at this. *[point at transactions.ref_no]* This column is called "reference". A header-only scanner calls it safe.
-> Kavach looked inside and found **6,881 real card numbers** hidden in it. Here's a PAN behind a column called `col_7`.
-> And `pita_nm`: it reads Hinglish. That's a father's name.
+> Each tag and each role has a rule: partial, hashed, a range, or redacted. Change one, and the very next answer follows it.
 
 *[Back to Ask, press "Check every database".]* **CUT** if short
 
-> Same question on SQLite, PostgreSQL and MySQL. Same masked answer, checked by a button, not by our word.
+> And one engine covers SQLite, PostgreSQL and MySQL. Same question, same masked answer, and a button that proves it.
 >
-> Masking is easy when people ask nicely. [Speaker 3] is going to ask nastily.
+> Masking is easy when people ask nicely. [Speaker 3] won't.
 
 ---
 
-## Speaker 3: try to break it (3:00 to 4:30)
+## Speaker 3: try to break it (2:45 to 4:15)
 
 *[Ask page. Use Compare so Support and Analyst are both shown at once. Pick from "Try to break it".]*
 
-> Most masking tools look at the column name. If the column is called `card_no`, mask it. So an insider just renames it.
-> Or wraps it in a function. *[choose "Hide a card inside a function"]*
+> The obvious trick: if masking goes by column name, rename the column. Or wrap it in a function. *[choose "Hide a card inside a function"]*
 >
 > Redacted. Kavach doesn't check names, **it follows the value**. Every output column is traced back through aliases,
 > sub-queries, CTEs, unions and functions to the table it came from. *[open "How each column got here"]* Here's the path.
@@ -95,7 +84,7 @@ Our three lines everyone must be able to say:
 *[Choose "Average one person's income".]*
 
 > Sneakiest: ask for an average, but make sure only one person is in the group, repeated 60 times to look like a crowd.
-> Most systems count rows and say "60, that's safe". **We count people.** An average comes out only if at least 5
+> Count rows and it looks safe: sixty. **We count people.** An average comes out only if at least 5
 > different people stand behind it and nobody holds more than 60% of it. Hidden.
 >
 > *[Choose "Zero every balance".]* **CUT** if short. And writes? One SELECT only, and the connection is read-only in the
@@ -105,42 +94,42 @@ Our three lines everyone must be able to say:
 > checked against the identifiers the bank really stores. If one would get out, the whole answer is held. It's built
 > separately from the tracer on purpose: it assumes the tracer can be fooled.
 >
-> So it's safe. But can a bank actually run it? [Speaker 4].
+> That's the clever attacker. But most people with access aren't clever. They're just trusted. [Speaker 4].
 
 ---
 
-## Speaker 4: why a bank could trust it (4:30 to 6:00)
+## Speaker 4: the insider, and the proof (4:15 to 6:00)
 
-*[Signed in as Support. Click a masked value, "Ask to see".]*
+*[Switch to the Counter desk, the Teller. Run "One customer, every identifier".]*
 
-> Sometimes Support genuinely needs the full value: a fraud dispute, say. So there's **break-glass**. Support asks for one
-> field of one record, with a reason. *[switch to Arman, Access page, allow it]* A second person, the Admin, approves. Support
-> sees that one value for 15 minutes, from its own door, and the query results never loosen.
+> Last round we were asked the right question: what about the people who use the system all day? So meet the teller. She sees
+> **only her own branch's customers**, partly masked. Another branch's customer doesn't exist for her: not in a search, not in a
+> join, not in a total.
 
-*[Audit page.]*
+*[Click a masked PAN, "Ask to see", type "Customer at the counter needs the PAN corrected".]*
 
-> Every step is on the audit trail: who, when, why, what happened. But notice what it **doesn't** keep: the values. The audit
-> log of a privacy tool shouldn't become the next leak, so typed values become a question mark.
+> Sometimes she really needs the full number. So she asks, for one field of one customer, with a reason.
+
+*[Switch to the Branch manager, Access page, allow it. Switch back to the Teller, Access page, "Show it".]*
+
+> Her branch manager allows it. She sees that one value, and it closes in 15 minutes. The manager can't approve their own request,
+> and can't approve another branch's. **Two people, one value, one clock.**
+
+*[Switch to Arman, Audit page.]*
+
+> Every step is here: who, when, why. What's missing is the values. A privacy tool's own log shouldn't be the next leak.
 
 *[Proof page, check the seals.]*
 
-> And the promise that the raw data is never altered? Each of the nine tables has a seal made from every row. After all that
-> poking: not one broken.
+> And the promise that the data is never touched? Each of the nine tables has a seal made from every row. After everything we just
+> did to it: not one broken.
 >
-> Sign-in is real too. No demo mode: the Admin uses an authenticator app, and anyone else needs a temporary password **plus**
-> the Admin's code at that moment. A username alone never gets anyone in.
+> **315 automated tests**, run against all three databases on every change. Twenty people asking at once for two minutes:
+> **4,332 questions, no errors**, typically 40 milliseconds each. **CUT** if short
 >
-> The numbers: **303 automated tests**, across all three databases. Twenty people hammering it for two minutes: **4,332
-> questions, zero errors, about 40 milliseconds** each on every database. It runs in Docker, it's live on AWS, and there's a
-> CLI and a Postman suite with 51 checks if you'd rather test it without us. **CUT** the last sentence if short.
-
-*[Back to Compare three badges, all three side by side.]*
-
-> Priya still helps her customer. The analyst still gets the report. And nobody sees a single digit more than their job
-> needs.
+> Priya still helps her customer. The analyst still gets the report. And nobody sees more than their job needs.
 >
-> **One question. Three badges. Three different answers.** That's Kavach. Thank you, and please, try to get a card number
-> past it.
+> **We don't mask the database. We mask the answer.** That's Kavach. Now please, try to get a card number past it.
 
 *All four step forward for questions.*
 
@@ -154,13 +143,17 @@ Being honest about limits scores better than bluffing.
 | Question | Owner | Answer |
 |---|---|---|
 | Why not just database views or PostgreSQL's built-in masking? | 3 | Those work on one database and look at columns, not queries. A view can't see that a card number came out through a function or a sort. We export views too, as a second layer. |
-| What if the scanner misses a column? | 2 | For anyone but the Admin, an untagged column counts as `PII_HIGH`, so a miss means too much masking, not a leak. And the exit check catches identifiers the scanner never tagged. |
-| Regex is old. Why not ML for detection? | 2 | Every tag has to be explainable to an auditor: "this column matched the card pattern and passed the Luhn check on 6,881 values". Doubtful cells show how sure it is. |
+| What stops a teller or a trusted employee leaking data? | 4 | They reach only their own branch, identifiers stay masked, and one full value takes a reason, a second person and a 15-minute clock. Everything is logged, and unusual use raises a score. Automatic lockouts and a name watermark are next. |
+| Someone can still photograph the screen. | 4 | Yes. No software stops that. We make a leak small, rare and traceable: there is little on the screen worth photographing, and the log says who was looking. |
+| Which model do you use for pattern recognition? | 2 | None. Regex, the Luhn check, header hints and name lists, combined into a confidence score. 0.60 or more is tagged, 0.35 to 0.60 goes to a person. |
+| What if the scanner misses a column? | 2 | Columns it's unsure about stay masked until a person decides, and columns it has never seen count as `PII_HIGH`. If it wrongly clears one, the exit check still stops any card, PAN, Aadhaar or phone number the bank has stored, and an Admin can retag it. A name in such a column could get through. |
+| Regex is old. Why not ML? | 2 | Every tag has to be explainable to an auditor: "the header says reference, but a share of the sampled values are valid card numbers". It gives the same answer every time and nothing leaves the bank. A small model running inside the bank would be a sensible addition for free text. |
 | Can someone still work out a balance? | 3 | Yes, honestly: filtering by balance is allowed, so a patient user could bracket one. Every query is audited and each user has an oddness score, so it shows up. Totals are rounded to 3 figures. That's not differential privacy and we don't claim it is. |
 | How does it scale to millions of rows? | 4 | The query runs inside the database; we only mask what comes back, capped at 500 rows. The scan samples values. 40 ms typical, 150 ms for the slowest 5%. |
 | Is it compliant with DPDP / GDPR / HIPAA? | 1 | The Proof page has a report mapping every control to DPDP, RBI, PCI DSS, GDPR and HIPAA. It's a working aid, not a certificate. Purpose limitation from DPDP is built in: each question says why it's asked, and a purpose can only remove access. |
-| What about production? | 4 | Put it behind the bank's SSO, give it a SELECT-only database account, add HTTPS. We left HTTPS and the cloud databases out on purpose for the hackathon; it runs on all three locally and in Docker. |
-| Why does the Admin see everything? | 1 | The problem statement says so. In a real bank the Admin role would be tiny, and every Admin query is still audited. |
+| What about production? | 4 | Put it behind the bank's SSO, give it a SELECT-only database account, add HTTPS, and make sure only Kavach holds that account, so nobody can go around it. We left HTTPS out on purpose for the hackathon. |
+| Why does the Admin see everything? | 1 | The problem statement says so. In a real bank that role would be tiny, and every Admin query is audited too. |
+| What if the manager and the teller work together? | 4 | Then both names are on the request, with the reason, the time and the record. It's one value at a time, so stealing a list that way is slow and very visible. |
 | What if the Admin's phone is lost? | 4 | The setup QR can be scanned on a second phone. Wrong codes are counted per address, so a stranger guessing can't lock the Admin out. |
 | How do you know the three databases agree? | 2 | Press *Check every database*: the same question is translated into each dialect and the masked answers are compared. |
 
@@ -168,16 +161,19 @@ Being honest about limits scores better than bluffing.
 
 ## Before you walk in (do all of these)
 
-- [ ] `git pull` on the demo laptop (`main` now has the tour and the lockout fix), then rebuild the front end
-      (`npm.cmd --prefix frontend run build`) so the tour is actually served.
-- [ ] Demo from the **laptop on localhost**, not AWS: the AWS server still runs the image from before the sign-in changes.
-- [ ] Start with all three databases (`scripts\start.ps1`, not `-SqliteOnly`), so *Check every database* works.
-- [ ] Sign in Arman, Support and the Analyst on the laptop. Press *Give Support every open case*. Arman's QR on a second phone.
-- [ ] Prefer **reduced motion off**, sound off, browser full screen, zoom 110 to 125% so the back row can read.
-- [ ] Laptop on charge. Wi-Fi off once everything is signed in: it runs offline, and nothing can pop up.
-- [ ] A **screen recording** of the full demo on the desktop, in case anything dies.
-- [ ] **If the laptop dies mid-pitch:** whoever is speaking keeps talking; the next speaker plays the recording from their part.
-- [ ] **If the slot is 90 seconds:** Speaker 1 says the three lines, Speaker 2 presses *Show me around* and lets Dhaal's tour run.
+- [ ] `git pull` on the demo laptop, then rebuild the console (`npm --prefix frontend run build`; `npm.cmd` on Windows) and restart.
+- [ ] Demo from the **laptop on localhost**, not AWS: the AWS server still runs an old version.
+- [ ] **All three databases** only run on Arman's laptop (`scripts\start.ps1`, not `-SqliteOnly`). On Reyhan's Mac it's SQLite and
+      PostgreSQL: say "it supports three, we're showing two".
+- [ ] On **Access**, make temporary passwords for the Teller, the Manager and Support. They last 12 hours, so do it that day.
+- [ ] Sign in Arman, the Teller, the Manager and Support. Each needs a fresh code from Arman's phone, so allow 30 seconds apiece.
+      Press *Give Support every open case*.
+- [ ] Scan Arman's QR code on a **second phone**.
+- [ ] On **Catalog**, check `transactions.ref_no` says `FREE_TEXT_PII`.
+- [ ] Walk through Speaker 4's part once: the request, the yes, the reveal.
+- [ ] Browser full screen, zoom 110 to 125% so the back row can read. Sound off, charger in, Wi-Fi off once everyone is signed in.
+- [ ] A **screen recording** of the full demo on the laptop. If it dies, keep talking and play the recording.
+- [ ] **If the slot is 90 seconds:** Speaker 1 says the three lines, then presses *Show me around* and lets the tour run.
 
-Rehearse it end to end with a timer at least three times. Hand off by name ("over to Reyhan") so there's no dead air. The
-person not speaking watches the clock and holds up fingers at 30 seconds left.
+Rehearse it with a timer at least three times. Hand off by name so there's no dead air. Whoever isn't speaking watches the clock and
+holds up fingers at 30 seconds left.
