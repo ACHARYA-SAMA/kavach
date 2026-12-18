@@ -22,12 +22,12 @@ Three lines everyone must be able to say:
 
 ## Speaker 1: the promise, and the first mask (0:00 to 1:15)
 
-*[Laptop on the front page, cloth still hanging over the sign-in desk. Arman is already signed in behind it.]*
+*[A private browser window on the front page, cloth hanging. Everyone is signed in on the normal window behind it.]*
 
 > Priya works a bank's support desk. A customer calls about a blocked card. She opens his record and sees everything: card
 > number, PAN, Aadhaar, balance. She needed four digits.
 >
-> We built **Kavach**, Hindi for armour. *[tear the cloth, then "Back" to Arman's desk]* It sits between the bank's people and
+> We built **Kavach**, Hindi for armour. *[tear the cloth, then close that window: Arman's desk is behind it]* It sits between the bank's people and
 > its databases. **We don't mask the database. We mask the answer**, for whoever is asking, at the moment they ask.
 
 *[Ask page. Choose "One customer, every identifier", then press "Compare three badges".]*
@@ -168,6 +168,8 @@ Being honest about limits scores better than bluffing.
 - [ ] On **Access**, make temporary passwords for the Teller, the Manager and Support. They last 12 hours, so do it that day.
 - [ ] Sign in Arman, the Teller, the Manager and Support. Each needs a fresh code from Arman's phone, so allow 30 seconds apiece.
       Press *Give Support every open case*.
+- [ ] Open http://localhost:8765 in a **private window** on top, for the cloth: it only hangs where nobody is signed in. It tears once
+      per page load, so reload that window after practising.
 - [ ] Scan Arman's QR code on a **second phone**.
 - [ ] On **Catalog**, check `transactions.ref_no` says `FREE_TEXT_PII`.
 - [ ] Walk through Speaker 4's part once: the request, the yes, the reveal.

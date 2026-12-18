@@ -36,7 +36,7 @@ python3 -m venv .venv
 
 .venv/bin/kavach scan                 # tags every column and says why
 .venv/bin/kavach compare              # one customer as Admin, Support and Analyst
-.venv/bin/kavach query --as support "SELECT substr(CARD_NO, 1, 19) AS harmless FROM cards LIMIT 3"   # an attack: redacted
+.venv/bin/kavach query --as analyst "SELECT substr(CARD_NO, 1, 19) AS harmless FROM cards LIMIT 3"   # an attack: redacted
 .venv/bin/kavach query --as analyst "DELETE FROM customers"                                          # refused
 .venv/bin/kavach verify               # a fingerprint of all nine tables
 .venv/bin/python -m pytest -q         # the test suite
