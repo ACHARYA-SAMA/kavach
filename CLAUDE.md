@@ -14,7 +14,7 @@ Judged on: an automated PII scanner, a masking engine on at least two databases,
 Done and checked on the Windows laptop:
 - AWS: an old build sits behind a firewall (EC2, SQLite only, plain HTTP) and is not used for the demo. Don't open it up
   before its image is rebuilt and it has HTTPS. Python versions pinned in `backend/constraints.txt`.
-- Engine, API, CLI: 419+ tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
+- Engine, API, CLI: 451 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
 - Branch staff (`teller`, `manager`): only customers whose home branch is the `branch` column of `data/staff.csv`. A Manager
   decides break-glass requests of Tellers in the same branch, never their own (`breakglass.may_decide`). Compare stays at the
   problem statement's three roles (`store.COMPARED`).

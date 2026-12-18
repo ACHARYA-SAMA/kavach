@@ -308,7 +308,7 @@ node scripts/shots.mjs out scripts/audit.json   # contrast, names, sizes and ove
 ```
 
 [CI](.github/workflows/ci.yml) lints the code, checks it and its packages for known weaknesses (ruff, bandit, pip-audit, npm audit), runs
-419+ tests against live SQLite, PostgreSQL 16 and MySQL 8 as an account that can only read, builds the console, builds the Docker image and runs the Postman collection against it.
+451 tests against live SQLite, PostgreSQL 16 and MySQL 8 as an account that can only read, builds the console, builds the Docker image and runs the Postman collection against it.
 
 | File | Covers |
 |---|---|
