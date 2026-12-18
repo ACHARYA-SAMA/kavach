@@ -211,7 +211,7 @@ It is a working aid, not a certificate.
 
 ```powershell
 cd backend
-.venv\Scripts\python.exe -m pytest -q      # 296 tests; those for PostgreSQL and MySQL skip if they aren't running
+.venv\Scripts\python.exe -m pytest -q      # 303 tests; those for PostgreSQL and MySQL skip if they aren't running
 cd ..
 node scripts/run_postman.mjs               # needs the app running
 node scripts/shots.mjs out scripts/audit.json   # contrast, names, sizes and overflow on every page
