@@ -124,7 +124,7 @@ Three lines everyone must be able to say:
 > And the promise that the data is never touched? Each of the nine tables has a seal made from every row. After everything we just
 > did to it: not one broken.
 >
-> **315 automated tests**, run against all three databases on every change. Twenty people asking at once for two minutes:
+> **350 automated tests**, run against all three databases on every change. Twenty people asking at once for two minutes:
 > **4,332 questions, no errors**, typically 40 milliseconds each. **CUT** if short
 >
 > Priya still helps her customer. The analyst still gets the report. And nobody sees more than their job needs.

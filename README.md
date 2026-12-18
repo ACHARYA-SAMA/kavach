@@ -295,7 +295,7 @@ node scripts/run_postman.mjs                    # from the repo root, with the a
 node scripts/shots.mjs out scripts/audit.json   # contrast, names, sizes and overflow on every page
 ```
 
-[CI](.github/workflows/ci.yml) runs 315 tests against live SQLite, PostgreSQL 16 and MySQL 8 on every pull request, builds the
+[CI](.github/workflows/ci.yml) runs 350 tests against live SQLite, PostgreSQL 16 and MySQL 8 on every pull request, builds the
 console, builds the Docker image and runs the Postman collection against it.
 
 | File | Covers |
