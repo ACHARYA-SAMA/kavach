@@ -123,7 +123,7 @@ def _parser() -> argparse.ArgumentParser:
         if name == "compare":
             p.add_argument("--record", type=int, default=1, help="which row to lay side by side")
         else:
-            p.add_argument("--as", dest="role", default="support", choices=["admin", "support", "analyst"])
+            p.add_argument("--as", dest="role", default="support", choices=["admin", "support", "analyst", "teller", "manager"])
     sub.add_parser("verify", help="prove no stored row changed")
     e = sub.add_parser("enroll", help="one-time setup code for an Admin's authenticator app")
     e.add_argument("username")
