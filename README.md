@@ -47,7 +47,7 @@ On Windows use `.venv\Scripts\` instead of `.venv/bin/`. `kavach compare` prints
 ```
 field         Admin             Support           Analyst
 customer_id   CIF-007IS5OP      CIF-007IS5OP      tok_9f41988f5697
-cust_nm       Sukhwinder Gill   S▓▓▓▓▓▓▓▓▓ G▓▓▓   [PERSON_NAME]
+cust_nm       Sukhwinder Gill   S▓▓▓ G▓▓▓         [PERSON_NAME]
 mob_no        +91-9999981099    +91-▓▓▓▓▓▓1099    [PHONE]
 dob_dt        1982-09-25        1982-▓▓-▓▓        [DOB]
 pan_no        OFSPG0000G        ▓▓▓▓▓▓000G        tok_170ac324f68d
