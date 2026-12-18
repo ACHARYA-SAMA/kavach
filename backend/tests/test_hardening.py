@@ -6,6 +6,7 @@ import json
 import time
 
 import pytest
+from fastapi.testclient import TestClient
 from test_kavach import ADMIN, SUPPORT, client, run, token, view
 
 from kavach import api, auth, connectors, scope, settings, trail
@@ -376,3 +377,23 @@ def test_only_support_can_be_assigned_and_only_to_real_customers(scoped):
     assert post(username="support_ravi", customer_id="CIF-NOBODY") == 404
     assert post(username="support_ravi") == 400
     assert client.post("/api/assignments", headers=RAVI, json={"username": "support_ravi", "customer_id": SIX[0]}).status_code == 403
+
+
+def test_a_stranger_cannot_lock_the_admin_out():
+    # red team: five wrong codes from anywhere used to refuse the Admin's right one, over and over
+    secret = enrol("admin_meera")[1]
+    auth.forgive("admin_meera")
+    stranger = TestClient(api.app, client=("203.0.113.9", 4000))
+    wrong = {"username": "admin_meera", "code": "abcdef"}
+    assert [stranger.post("/api/login", json=wrong).status_code for _ in range(auth.TRIES + 1)] == [401] * auth.TRIES + [429]
+    step = int(time.time() // auth.STEP_S)
+    assert login("admin_meera", auth.code_at(secret, step + 1)).status_code == 200
+    assert stranger.post("/api/login", json=wrong).status_code == 429        # her signing in doesn't reset the stranger
+    auth.forgive("admin_meera")
+
+
+def test_guessing_from_many_addresses_still_stops():
+    codes = [TestClient(api.app, client=(f"198.51.100.{i}", 4000)).post(
+        "/api/login", json={"username": "admin_meera", "code": "abcdef"}).status_code for i in range(auth.TRIES_ANYWHERE + 1)]
+    auth.forgive("admin_meera")
+    assert codes == [401] * auth.TRIES_ANYWHERE + [429]

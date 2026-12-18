@@ -26,7 +26,7 @@ from . import settings
 ISSUER = "Kavach"
 STEP_S = 30
 SETUP_MINUTES = 15
-TRIES, TRIES_WINDOW_S = 5, 300
+TRIES, TRIES_ANYWHERE, TRIES_WINDOW_S = 5, 100, 300
 _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"      # no 0/O, 1/I/L: read out loud and typed by hand
 
 
@@ -137,16 +137,19 @@ def password_digest(password: str, salt: bytes) -> bytes:
 _misses: dict[str, deque] = defaultdict(deque)
 
 
-def locked(username: str) -> bool:
+def locked(username: str, where: str) -> bool:
+    """Counted per address, so a stranger's wrong codes never lock the Admin out, with a ceiling over all addresses:
+    100 guesses at a six-digit code in five minutes is about 1 chance in 3,000."""
     q, now = _misses[username], time.time()
-    while q and now - q[0] > TRIES_WINDOW_S:
+    while q and now - q[0][0] > TRIES_WINDOW_S:
         q.popleft()
-    return len(q) >= TRIES
+    return len(q) >= TRIES_ANYWHERE or sum(w == where for _, w in q) >= TRIES
 
 
-def missed(username: str) -> None:
-    _misses[username].append(time.time())
+def missed(username: str, where: str) -> None:
+    _misses[username].append((time.time(), where))
 
 
-def forgive(username: str) -> None:
-    _misses.pop(username, None)
+def forgive(username: str, where: str | None = None) -> None:
+    """Forget the misses from one address, or from everywhere."""
+    _misses[username] = deque(m for m in _misses[username] if where and m[1] != where)

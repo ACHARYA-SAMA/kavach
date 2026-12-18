@@ -31,7 +31,8 @@ Done and checked on the Windows laptop:
 
 Not done:
 - HTTPS, and PostgreSQL/MySQL in the cloud (both deliberately skipped).
-- **Independent red-team pass on the final engine.** Three earlier reviews are fixed and tested; the last one could not run.
+- Red-team on PostgreSQL and MySQL: the 18 December passes on the engine and on sign-in ran on SQLite only. What they found
+  (names before emoji, locking the Admin out) is fixed and tested.
 
 ## Commands
 
@@ -60,7 +61,7 @@ Docker runs inside WSL (Ubuntu-22.04, as root). WSL stops when idle and the data
 ```
 backend/kavach/
   api.py         routes, startup thread (scan, seals, known names and identifiers), static console; refuses ?token=
-  auth.py        sessions, TOTP codes, setup codes, encrypted secrets, temporary passwords (scrypt), wrong-try lockout
+  auth.py        sessions, TOTP codes, setup codes, encrypted secrets, temporary passwords (scrypt), wrong-try lockout per address
   trail.py       what the audit trail may keep: query shape with ? for values, fixed messages, record fingerprints
   scope.py       every bank table cut down to the Support user's assigned customers
   lineage.py     parse, refuse, trace every output column, list everything a column steers (_column_uses), build the
