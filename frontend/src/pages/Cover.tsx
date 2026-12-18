@@ -180,7 +180,7 @@ function Desk({ meta, onSignedIn, staffFirst }: { meta: Meta; onSignedIn: (u: Us
       {step !== "scan" && (
         <label className="field"><span>Username</span>
           <input className="input" name="username" autoComplete="username" spellCheck={false} autoCapitalize="none"
-            placeholder={mode === "admin" ? "arman" : "support or analyst"} value={username} onChange={(e) => setUsername(e.target.value)} />
+            placeholder={mode === "admin" ? "arman" : "support, analyst, teller or manager"} value={username} onChange={(e) => setUsername(e.target.value)} />
         </label>
       )}
       {step === "password" && (

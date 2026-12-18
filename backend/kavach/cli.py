@@ -19,7 +19,7 @@ import sys
 import time
 from typing import Any
 
-INK = {"Admin": "38;5;33", "Support": "38;5;172", "Analyst": "38;5;163", "bad": "38;5;160", "good": "38;5;35",
+INK = {"Admin": "38;5;33", "Support": "38;5;172", "Analyst": "38;5;163", "Teller": "38;5;30", "Manager": "38;5;61", "bad": "38;5;160", "good": "38;5;35",
        "dim": "2", "b": "1"}
 DEMO_SQL = ("SELECT c.customer_id, c.cust_nm, c.mob_no, c.dob_dt, k.pan_no, k.aadhaar_no FROM customers c "
             "JOIN kyc_records k ON k.customer_id = c.customer_id ORDER BY c.customer_id LIMIT 5")

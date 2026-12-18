@@ -36,15 +36,17 @@ export default function Access() {
     <>
       <Stage title="Break glass in an emergency" art={art}>
         {admin
-          ? `Support can ask to see one masked field of one person, with a reason. Your yes lasts ${minutes} minutes, and every look goes into the audit trail.`
-          : d.user.role === "Support"
-            ? "When a caller's problem can't be solved with the masks on, open a record on the Ask page, choose the field and say why. An Admin decides."
-            : "This is for Support. Analysts work with patterns, so single fields are never unmasked for this badge."}
+          ? `Support and branch staff can ask to see one masked field of one person, with a reason. Your yes lasts ${minutes} minutes, and every look goes into the audit trail.`
+          : d.user.role === "Manager"
+            ? `Your Tellers' requests come to you: your yes lasts ${minutes} minutes. Your own go to an Admin. Every look goes into the audit trail.`
+          : d.user.role !== "Analyst"
+            ? `When a problem can't be solved with the masks on, open a record on the Ask page, choose the field and say why. ${d.user.role === "Teller" ? "Your Manager or an Admin" : "An Admin"} decides.`
+            : "This is for Support and branch staff. Analysts work with patterns, so single fields are never unmasked for this badge."}
       </Stage>
       <div className="body">
       {error && <Notice level="block" title="Not done">{error}</Notice>}
       {list.length === 0 ? (
-        <Empty><p><b>No requests.</b> {admin ? "Nobody has needed to break the glass." : "Nothing asked yet."}</p>{d.user.role === "Support" && <Btn look="role" onClick={() => { d.go("query"); void d.play("identity"); }}>Open a customer's record</Btn>}</Empty>
+        <Empty><p><b>No requests.</b> {admin ? "Nobody has needed to break the glass." : "Nothing asked yet."}</p>{!admin && d.user.role !== "Analyst" && <Btn look="role" onClick={() => { d.go("query"); void d.play("identity"); }}>Open a customer's record</Btn>}</Empty>
       ) : (
         <ul className="glass">
           {list.map((g) => {
@@ -62,7 +64,7 @@ export default function Access() {
                   <Stamp color={INK[g.status]}>{g.status}</Stamp>
                   {g.status === "approved" && g.expires_at && <Left until={g.expires_at} />}
                   {g.decided_by && <p className="fine">by {d.users.find((u) => u.username === g.decided_by)?.display_name ?? g.decided_by}{g.note ? `: ${g.note}` : ""}. Seen {g.reveals} {g.reveals === 1 ? "time" : "times"}.</p>}
-                  {admin && g.status === "pending" && (
+                  {g.can_decide && g.status === "pending" && (
                     <>
                       <input className="input" aria-label={`Note to ${who}`} placeholder="Note, if you like" value={notes[g.id] ?? ""} onChange={(e) => setNotes({ ...notes, [g.id]: e.target.value })} />
                       <div className="glass__buttons">
@@ -71,8 +73,8 @@ export default function Access() {
                       </div>
                     </>
                   )}
-                  {admin && g.status === "approved" && <Btn onClick={() => void act(() => api.revokeGlass(d.user.username, g.id))}>Take it back</Btn>}
-                  {!admin && g.status === "approved" && (shown[g.id]
+                  {g.can_decide && g.status === "approved" && <Btn onClick={() => void act(() => api.revokeGlass(d.user.username, g.id))}>Take it back</Btn>}
+                  {g.username === d.user.username && g.status === "approved" && (shown[g.id]
                     ? <p className="unmasked"><b>{shown[g.id]}</b></p>
                     : <Btn look="role" onClick={() => void act(async () => { const r = await api.revealGlass(d.user.username, g.id); setShown((s) => ({ ...s, [g.id]: String(r.value ?? "empty") })); })}>Show it</Btn>)}
                 </div>
@@ -116,6 +118,9 @@ function Team() {
   const name = (u: string) => d.users.find((x) => x.username === u)?.display_name ?? u;
   const cases = list?.filter((a) => a.ticket_id).length ?? 0;
 
+  if (d.user.role === "Teller" || d.user.role === "Manager") {
+    return <Sheet className="team" label="Your branch"><h2>Branch {d.user.branch}</h2><p>You see only customers whose home branch is yours, in every question and every total. Nobody else's records can be reached from this badge.</p></Sheet>;
+  }
   if (d.user.role === "Analyst" || !list) return null;
   if (!admin) {
     return (

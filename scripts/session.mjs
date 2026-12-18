@@ -20,7 +20,7 @@ export function mint(username, hours = 2) {
   return `${payload}.${createHmac("sha256", key).update(payload).digest("base64url")}`;
 }
 
-export const STAFF = { Admin: "arman", Support: "support", Analyst: "analyst" };
+export const STAFF = { Admin: "arman", Support: "support", Analyst: "analyst", Teller: "teller", Manager: "manager" };
 
 /** Support sees only assigned customers: hand them every open case, as the Admin would on the Access page. */
 export async function openCases(base) {

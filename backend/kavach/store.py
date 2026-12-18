@@ -11,15 +11,16 @@ from . import purposes, settings, trail
 from .detectors import FINANCIAL, FREE_TEXT, PII_HIGH, PII_MEDIUM, PSEUDO, QUASI, TAGS
 from .masking import CLEAR, GENERALIZE, HASH, PARTIAL, REDACT, SCRUB, STRATEGIES
 
-ROLES = ["Admin", "Support", "Analyst"]
+ROLES = ["Admin", "Support", "Analyst", "Teller", "Manager"]
+COMPARED = ["Admin", "Support", "Analyst"]      # the three badges of the problem statement, side by side
 
 DEFAULT_POLICY: dict[str, dict[str, str]] = {
-    PII_HIGH: {"Admin": CLEAR, "Support": PARTIAL, "Analyst": HASH},
-    PII_MEDIUM: {"Admin": CLEAR, "Support": PARTIAL, "Analyst": REDACT},
-    FINANCIAL: {"Admin": CLEAR, "Support": PARTIAL, "Analyst": GENERALIZE},
-    QUASI: {"Admin": CLEAR, "Support": CLEAR, "Analyst": GENERALIZE},
-    FREE_TEXT: {"Admin": CLEAR, "Support": SCRUB, "Analyst": REDACT},
-    PSEUDO: {"Admin": CLEAR, "Support": CLEAR, "Analyst": HASH},
+    PII_HIGH: {"Admin": CLEAR, "Support": PARTIAL, "Analyst": HASH, "Teller": PARTIAL, "Manager": PARTIAL},
+    PII_MEDIUM: {"Admin": CLEAR, "Support": PARTIAL, "Analyst": REDACT, "Teller": PARTIAL, "Manager": CLEAR},
+    FINANCIAL: {"Admin": CLEAR, "Support": PARTIAL, "Analyst": GENERALIZE, "Teller": PARTIAL, "Manager": CLEAR},
+    QUASI: {"Admin": CLEAR, "Support": CLEAR, "Analyst": GENERALIZE, "Teller": CLEAR, "Manager": CLEAR},
+    FREE_TEXT: {"Admin": CLEAR, "Support": SCRUB, "Analyst": REDACT, "Teller": REDACT, "Manager": SCRUB},
+    PSEUDO: {"Admin": CLEAR, "Support": CLEAR, "Analyst": HASH, "Teller": CLEAR, "Manager": CLEAR},
 }
 
 _SCHEMA = """

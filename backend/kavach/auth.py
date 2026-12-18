@@ -34,7 +34,7 @@ _ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"      # no 0/O, 1/I/L: read out lou
 def users() -> dict[str, dict[str, str]]:
     with open(settings.USERS_CSV, newline="", encoding="utf-8") as f:
         return {r["username"]: {"username": r["username"], "display_name": r["display_name"].split(" (")[0],
-                                "role": r["role"], "email": r["email"]} for r in csv.DictReader(f)}
+                                "role": r["role"], "email": r["email"], "branch": r.get("branch") or ""} for r in csv.DictReader(f)}
 
 
 # ---------------------------------------------------------------- session tokens

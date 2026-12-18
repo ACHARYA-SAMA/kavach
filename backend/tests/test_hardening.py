@@ -98,10 +98,10 @@ def test_the_qr_code_holds_an_authenticator_link():
     assert s["secret"].encode() not in api.store.totp("admin_meera")["pending"]      # stored encrypted
 
 
-def test_the_staff_file_is_one_admin_and_two_desks():
+def test_the_staff_file_is_one_admin_two_desks_and_a_branch():
     with open(settings.DATA_DIR / "staff.csv", newline="", encoding="utf-8") as f:
         assert [(r["username"], r["role"]) for r in csv.DictReader(f)] == [("arman", "Admin"), ("support", "Support"),
-                                                                            ("analyst", "Analyst")]
+                                                                            ("analyst", "Analyst"), ("teller", "Teller"), ("manager", "Manager")]
 
 
 # ---------------------------------------------------------------- signing in

@@ -1,4 +1,5 @@
-"""Support sees only the customers assigned to them: directly, or through a case that is still open.
+"""Support sees only the customers assigned to them: directly, or through a case that is still open. A Teller and a
+branch Manager see only customers whose home branch is their own (the branch column of the staff file).
 
 Every bank table a query reads is swapped for the same table cut down to those customers, before anything is joined,
 filtered, counted or added up, so no shape of query can reach past them. How a table ties to a customer comes from
@@ -14,6 +15,8 @@ from sqlglot import exp
 from .lineage import SQLGLOT_DIALECT, QueryRejected
 
 ROLES = {"Support"}
+BRANCH_ROLES = {"Teller", "Manager"}
+PEOPLE, PERSON, HOME_BRANCH = "customers", "customer_id", "home_branch"
 CASES, CASE_ID, CASE_CUSTOMER, CASE_STATUS = "support_tickets", "ticket_id", "customer_id", "status"
 OPEN = ("OPEN", "IN PROGRESS")
 
@@ -24,9 +27,10 @@ def _never() -> exp.Expression:
 
 class Scope:
     def __init__(self, dialect: str, catalog: dict, keys_of: Callable[[str], list[str]],
-                 customers: list[str], tickets: list[str]):
+                 customers: list[str], tickets: list[str], branch: str = ""):
         self.dialect = SQLGLOT_DIALECT[dialect]
         self.customers, self.tickets = sorted(set(customers)), sorted(set(tickets))
+        self.branch = branch
         tables: dict[str, list[dict[str, Any]]] = {}
         for e in catalog.values():
             tables.setdefault(e["table"], []).append(e)
@@ -56,6 +60,9 @@ class Scope:
                 exp.column(CASE_ID, quoted=True).isin(*(exp.Literal.string(x) for x in self.tickets)),
                 exp.column(CASE_STATUS, quoted=True).isin(*(exp.Literal.string(x) for x in OPEN))))
             parts.append(c.isin(query=cases))
+        if self.branch:
+            parts.append(c.isin(query=exp.select(exp.column(PERSON, quoted=True)).from_(exp.to_table(PEOPLE)).where(
+                exp.column(HOME_BRANCH, quoted=True).eq(exp.Literal.string(self.branch)))))
         return exp.or_(*parts) if parts else _never()
 
     def _where(self, kind: str, column: str) -> exp.Expression:

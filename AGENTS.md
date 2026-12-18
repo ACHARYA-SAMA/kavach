@@ -16,8 +16,11 @@ Done and checked on the Windows laptop:
   `kavach:latest`, built for linux/amd64; the server pulls it on boot. Python versions pinned in `backend/constraints.txt`.
   The running server still has the version from before the sign-in changes below until its image is rebuilt and pushed.
 - Engine, API, CLI: 297 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
-- No demo mode. Three accounts in `data/staff.csv`: `arman` (Admin) signs in with
-  an authenticator (set up with `kavach enroll arman`); `support` and `analyst` sign in with a 12-hour temporary password Arman
+- Branch staff (`teller`, `manager`): only customers whose home branch is the `branch` column of `data/staff.csv`. A Manager
+  decides break-glass requests of Tellers in the same branch, never their own (`breakglass.may_decide`). Compare stays at the
+  problem statement's three roles (`store.COMPARED`).
+- No demo mode. Five accounts in `data/staff.csv`: `arman` (Admin) signs in with
+  an authenticator (set up with `kavach enroll arman`); everyone else signs in with a 12-hour temporary password Arman
   makes on the Access page plus the code on Arman's authenticator at that moment. Several people can be signed in on one
   device; the top bar switches. Tokens only in the Authorization header; the audit trail and report keep no values
   (`trail.py`, `docs/audit-retention.md`); Support limited to assigned customers (`scope.py`).
@@ -74,7 +77,8 @@ backend/kavach/
   parity.py      translate a query between databases, compare the masked answers
   scanner.py detectors.py   tags from headers and values; text patterns, name words, addresses, doubt()
   masking.py connectors.py store.py auth.py settings.py views.py report.py cli.py
-backend/tests/   test_kavach.py (engine), test_features.py (databases, break-glass, scores, report, CLI)
+backend/tests/   test_kavach.py (engine), test_features.py (databases, break-glass, scores, report, CLI),
+                 test_branch.py (Tellers and Managers)
 frontend/art/    iso.mjs (colour isometric kit), machine.mjs (the hero), spots.mjs (one picture per page), build.mjs
 frontend/src/
   desk.tsx       all shared state: badge, database, purpose, question, answer. Pages and the tour use only this
@@ -109,7 +113,7 @@ frontend/src/
 9. Break-glass returns one value from its own endpoint. Never let a grant change what a query returns.
 10. Support queries run with every bank table replaced by the same table cut down to assigned customers
     (`Scope.restrict`), counted and checked queries too. A table that can't be tied to a customer and holds tagged columns is
-    refused. Break-glass checks the assignment before any lookup and again at reveal.
+    refused. Tellers and Managers get the same treatment by home branch; no branch on file means no rows. Break-glass checks the assignment before any lookup and again at reveal.
 11. Nothing the user typed or a database said is written to the audit trail: `Store.log` stores `trail.statement(sql)` and
     `trail.flags()`. Rows with `scrubbed = 0` go through `trail.older()` on every read.
 12. A username alone never signs anyone in. Admins: authenticator code. Everyone else: temporary password plus an Admin's

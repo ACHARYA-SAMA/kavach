@@ -225,7 +225,7 @@
 
 /* ---------------------------------------------------------------- rules */
 .board { display: grid; gap: 14px; overflow-x: auto; padding-bottom: 8px; }
-.board__row { display: grid; grid-template-columns: minmax(220px, 1.1fr) repeat(3, minmax(210px, 1fr)); gap: 14px; align-items: stretch; }
+.board__row { display: grid; grid-template-columns: minmax(220px, 1.1fr) repeat(5, minmax(196px, 1fr)); gap: 14px; align-items: stretch; }
 .board__role { display: flex; align-items: center; gap: 12px; font-size: 14px; line-height: 18px; }
 .board__role .portrait { flex: none; }
 .board__role b { display: block; font: 800 22px / 26px var(--display); }

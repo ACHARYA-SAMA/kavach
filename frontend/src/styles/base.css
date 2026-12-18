@@ -34,6 +34,8 @@
 [data-role="Admin"] { --role: var(--admin); --hue: #7fa7ff; --tint: #edf3ff; }
 [data-role="Support"] { --role: var(--support); --hue: #ffa14f; --tint: #fff3e6; }
 [data-role="Analyst"] { --role: var(--analyst); --hue: #ff93c3; --tint: #fff0f7; }
+[data-role="Teller"] { --role: #0b6e6e; --hue: #5ed3c8; --tint: #e8faf7; }
+[data-role="Manager"] { --role: #5b3fa8; --hue: #b7a0ff; --tint: #f3eeff; }
 
 * { box-sizing: border-box; }
 html { scroll-padding-top: 90px; }

@@ -18,13 +18,15 @@ Dhaal (ढाल, shield).
 
 ## Who signs in, and how
 
-Three accounts, in `data/staff.csv`:
+Five accounts, in `data/staff.csv`:
 
 | Account | Role | Signs in with |
 |---|---|---|
 | `arman` | Admin | his username and the six digits on his authenticator app |
 | `support` | Support | a temporary password Arman makes, **and** the six digits on Arman's authenticator at that moment |
 | `analyst` | Analyst | the same |
+| `teller` | Teller | the same. Sees only their own branch's customers, partly masked |
+| `manager` | Branch Manager | the same. Sees only their own branch, and approves their own Tellers' requests to see one value |
 
 A username alone never gets anyone in, and there is no demo mode.
 
