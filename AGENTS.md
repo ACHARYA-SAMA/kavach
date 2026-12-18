@@ -16,8 +16,6 @@ Done and checked on the Windows laptop:
   `kavach:latest`, built for linux/amd64; the server pulls it on boot. Python versions pinned in `backend/constraints.txt`.
   The running server still has the version from before the sign-in changes below until its image is rebuilt and pushed.
 - Engine, API, CLI: 303 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
-- No demo mode. Three accounts in `data/staff.csv`: `arman` (Admin) signs in with
-  an authenticator (set up with `kavach enroll arman`); `support` and `analyst` sign in with a 12-hour temporary password Arman
 - Branch staff (`teller`, `manager`): only customers whose home branch is the `branch` column of `data/staff.csv`. A Manager
   decides break-glass requests of Tellers in the same branch, never their own (`breakglass.may_decide`). Compare stays at the
   problem statement's three roles (`store.COMPARED`).
