@@ -7,7 +7,7 @@ import threading
 import time
 from typing import Any
 
-from . import settings
+from . import purposes, settings, trail
 from .detectors import FINANCIAL, FREE_TEXT, PII_HIGH, PII_MEDIUM, PSEUDO, QUASI, TAGS
 from .masking import CLEAR, GENERALIZE, HASH, PARTIAL, REDACT, SCRUB, STRATEGIES
 
@@ -30,12 +30,22 @@ CREATE TABLE IF NOT EXISTS catalog (
 CREATE TABLE IF NOT EXISTS policy (tag TEXT, role TEXT, strategy TEXT, PRIMARY KEY (tag, role));
 CREATE TABLE IF NOT EXISTS audit (
   id INTEGER PRIMARY KEY AUTOINCREMENT, ts REAL, username TEXT, role TEXT, backend TEXT, sql TEXT,
-  outcome TEXT, rows INTEGER, masked_columns TEXT, flags TEXT, elapsed_ms REAL, mode TEXT, purpose TEXT);
+  outcome TEXT, rows INTEGER, masked_columns TEXT, flags TEXT, elapsed_ms REAL, mode TEXT, purpose TEXT,
+  scrubbed INTEGER DEFAULT 0);
 CREATE TABLE IF NOT EXISTS breakglass (
   id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, backend TEXT, tbl TEXT, col TEXT, key_col TEXT, key_value TEXT,
   reason TEXT, purpose TEXT, status TEXT, requested_at REAL, decided_at REAL, decided_by TEXT, note TEXT,
-  expires_at REAL, reveals INTEGER DEFAULT 0);
+  expires_at REAL, reveals INTEGER DEFAULT 0, key_digest TEXT, scrubbed INTEGER DEFAULT 0);
+CREATE TABLE IF NOT EXISTS totp (
+  username TEXT PRIMARY KEY, secret BLOB, pending BLOB, via TEXT, pending_via TEXT, last_step INTEGER DEFAULT 0,
+  enrolled_at REAL);
+CREATE TABLE IF NOT EXISTS setup_codes (digest TEXT PRIMARY KEY, username TEXT, expires_at REAL, issued_by TEXT);
+CREATE TABLE IF NOT EXISTS assignments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT, username TEXT, customer_id TEXT, ticket_id TEXT, assigned_by TEXT,
+  assigned_at REAL);
 """
+_ADDED = {"audit": ("purpose TEXT", "scrubbed INTEGER DEFAULT 0"),
+          "breakglass": ("key_digest TEXT", "scrubbed INTEGER DEFAULT 0")}
 
 
 class Store:
@@ -46,8 +56,11 @@ class Store:
         self._lock = threading.Lock()
         with self._lock:
             self._db.executescript(_SCHEMA)
-            if "purpose" not in {r["name"] for r in self._db.execute("PRAGMA table_info(audit)")}:
-                self._db.execute("ALTER TABLE audit ADD COLUMN purpose TEXT")
+            for table, cols in _ADDED.items():      # older state files: existing rows keep scrubbed = 0
+                have = {r["name"] for r in self._db.execute(f"PRAGMA table_info({table})")}
+                for col in cols:
+                    if col.split()[0] not in have:
+                        self._db.execute(f"ALTER TABLE {table} ADD COLUMN {col}")
             for tag, roles in DEFAULT_POLICY.items():
                 for role, strat in roles.items():
                     self._db.execute("INSERT OR IGNORE INTO policy VALUES (?,?,?)", (tag, role, strat))
@@ -126,13 +139,17 @@ class Store:
 
     # ------------------------------------------------------------ audit
     def log(self, **e: Any) -> int:
+        """sql is the question as asked: only its shape is kept. event is a fixed description for anything else.
+        Leave both out for a question that was refused before it could be read."""
+        text = e["event"] if e.get("event") else trail.statement(e.get("sql"), e["backend"])
         with self._lock:
             cur = self._db.execute(
                 "INSERT INTO audit (ts, username, role, backend, sql, outcome, rows, masked_columns, flags, "
-                "elapsed_ms, mode, purpose) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (time.time(), e["username"], e["role"], e["backend"], e["sql"], e["outcome"], e.get("rows", 0),
-                 json.dumps(e.get("masked_columns", [])), json.dumps(e.get("flags", [])), e.get("elapsed_ms", 0),
-                 e.get("mode", "query"), e.get("purpose")))
+                "elapsed_ms, mode, purpose, scrubbed) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,1)",
+                (time.time(), e["username"], e["role"], e["backend"], text, e["outcome"], e.get("rows", 0),
+                 json.dumps(e.get("masked_columns", [])), json.dumps(trail.flags(e.get("flags", []))),
+                 e.get("elapsed_ms", 0), e.get("mode", "query"),
+                 e.get("purpose") if e.get("purpose") in purposes.PURPOSES else None))
             self._db.commit()
             return int(cur.lastrowid)
 
@@ -145,8 +162,9 @@ class Store:
         args.append(limit)
         with self._lock:
             rows = self._db.execute(q, args).fetchall()
-        return [{**dict(r), "masked_columns": json.loads(r["masked_columns"]), "flags": json.loads(r["flags"])}
-                for r in rows]
+        out = [{**dict(r), "masked_columns": json.loads(r["masked_columns"]), "flags": json.loads(r["flags"])}
+               for r in rows]
+        return [e if e["scrubbed"] else trail.older(e) for e in out]
 
     def timings(self, last: int = 2000) -> dict[str, dict[str, Any]]:
         """Measured time per answered query, by database."""
@@ -174,33 +192,51 @@ class Store:
         with self._lock:
             cur = self._db.execute(
                 "INSERT INTO breakglass (username, backend, tbl, col, key_col, key_value, reason, purpose, status, "
-                "requested_at) VALUES (?,?,?,?,?,?,?,?,'pending',?)",
+                "requested_at, key_digest, scrubbed) VALUES (?,?,?,?,?,?,?,?,'pending',?,?,1)",
                 (g["username"], g["backend"], g["table"], g["column"], g["key_column"], g["key_value"], g["reason"],
-                 g["purpose"], time.time()))
+                 g["purpose"], time.time(), trail.digest(g["key_value"])))
             self._db.commit()
             return int(cur.lastrowid)
 
     def glass(self, username: str | None = None, id: int | None = None) -> list[dict[str, Any]]:
+        """A record key is kept only while its request can still be used. Older rows hide their key and reason."""
         q, args = "SELECT * FROM breakglass WHERE 1=1", []
         for col, v in (("username", username), ("id", id)):
             if v is not None:
                 q += f" AND {col}=?"
                 args.append(v)
         with self._lock:
+            self._db.execute("UPDATE breakglass SET key_value=NULL WHERE status='approved' AND expires_at<=? "
+                             "AND scrubbed=1", (time.time(),))
+            self._db.commit()
             rows = [dict(r) for r in self._db.execute(q + " ORDER BY id DESC LIMIT 200", args)]
         for r in rows:
             r["table"], r["column"], r["key_column"] = r.pop("tbl"), r.pop("col"), r.pop("key_col")
             if r["status"] == "approved" and r["expires_at"] <= time.time():
                 r["status"] = "expired"
+            if not r["scrubbed"]:
+                r["key_digest"] = r["key_digest"] or trail.digest(r["key_value"])
+                r["reason"] = "[older request: reason withheld until it is cleaned]"
+                r["note"] = "[withheld]" if r["note"] else r["note"]
+                if r["status"] not in ("pending", "approved"):
+                    r["key_value"] = None
         return rows
+
+    def glass_key(self, id: int) -> str | None:
+        """The record key of a request that can still be used, for the lookup only: never listed or exported."""
+        with self._lock:
+            row = self._db.execute("SELECT key_value FROM breakglass WHERE id=? AND (status='pending' OR "
+                                   "status='approved' AND expires_at>?)", (id, time.time())).fetchone()
+        return row["key_value"] if row else None
 
     def glass_decide(self, id: int, status: str, by: str, note: str, expires_at: float | None) -> bool:
         """Only a pending request can be decided, once; only a live grant can be revoked."""
         was = "approved" if status == "revoked" else "pending"
         with self._lock:
             cur = self._db.execute(
-                "UPDATE breakglass SET status=?, decided_by=?, note=?, decided_at=?, expires_at=? WHERE id=? AND status=?",
-                (status, by, note, time.time(), expires_at, id, was))
+                "UPDATE breakglass SET status=?, decided_by=?, note=?, decided_at=?, expires_at=?, "
+                "key_value=CASE WHEN ?='approved' THEN key_value END WHERE id=? AND status=?",
+                (status, by, note, time.time(), expires_at, status, id, was))
             self._db.commit()
             return cur.rowcount == 1
 
@@ -218,3 +254,96 @@ class Store:
                 "SELECT role, outcome, COUNT(*) n FROM audit GROUP BY role, outcome").fetchall()
             total = self._db.execute("SELECT COUNT(*) FROM audit").fetchone()[0]
         return {"total": total, "by_role": [dict(r) for r in by_role]}
+
+    # ------------------------------------------------------------ rows written before scrubbing
+    def older_rows(self) -> dict[str, int]:
+        with self._lock:
+            return {t: self._db.execute(f"SELECT COUNT(*) FROM {t} WHERE scrubbed=0").fetchone()[0]
+                    for t in ("audit", "breakglass")}
+
+    def clean_older(self, scrub) -> dict[str, int]:
+        """Rewrite older rows the way new ones are written. Every entry stays; only values inside it go.
+        scrub(text) masks identifiers in free text."""
+        with self._lock:
+            audit = [dict(r) for r in self._db.execute("SELECT * FROM audit WHERE scrubbed=0")]
+            glass = [dict(r) for r in self._db.execute("SELECT * FROM breakglass WHERE scrubbed=0")]
+        for e in audit:
+            safe = trail.older({**e, "flags": json.loads(e["flags"] or "[]")})
+            with self._lock:
+                self._db.execute("UPDATE audit SET sql=?, flags=?, purpose=?, scrubbed=1 WHERE id=?",
+                                 (safe["sql"], json.dumps(safe["flags"]), safe["purpose"], e["id"]))
+        for g in glass:
+            live = g["status"] == "pending" or g["status"] == "approved" and (g["expires_at"] or 0) > time.time()
+            reason, note = scrub(g["reason"] or ""), scrub(g["note"] or "")       # outside the lock: scrub reads the store
+            with self._lock:
+                self._db.execute("UPDATE breakglass SET reason=?, note=?, key_digest=?, key_value=?, scrubbed=1 "
+                                 "WHERE id=?", (reason, note, trail.digest(g["key_value"]),
+                                                g["key_value"] if live else None, g["id"]))
+        with self._lock:
+            self._db.commit()
+        return {"audit": len(audit), "breakglass": len(glass)}
+
+    # ------------------------------------------------------------ authenticator sign-in
+    def totp(self, username: str) -> dict[str, Any] | None:
+        with self._lock:
+            row = self._db.execute("SELECT * FROM totp WHERE username=?", (username,)).fetchone()
+        return dict(row) if row else None
+
+    def totp_pending(self, username: str, sealed: bytes, via: str) -> None:
+        with self._lock:
+            self._db.execute("INSERT INTO totp (username, pending, pending_via) VALUES (?,?,?) ON CONFLICT(username) "
+                             "DO UPDATE SET pending=excluded.pending, pending_via=excluded.pending_via", (username, sealed, via))
+            self._db.commit()
+
+    def totp_activate(self, username: str, step: int) -> None:
+        with self._lock:
+            self._db.execute("UPDATE totp SET secret=pending, via=pending_via, pending=NULL, pending_via=NULL, "
+                             "last_step=?, enrolled_at=? WHERE username=?", (step, time.time(), username))
+            self._db.commit()
+
+    def totp_step(self, username: str, step: int) -> bool:
+        """Use a code's time step once: a code that was already accepted can't sign anyone in again."""
+        with self._lock:
+            cur = self._db.execute("UPDATE totp SET last_step=? WHERE username=? AND last_step<?", (step, username, step))
+            self._db.commit()
+            return cur.rowcount == 1
+
+    def enrolled(self) -> int:
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM totp WHERE secret IS NOT NULL AND via='invite'").fetchone()[0]
+
+    def setup_code_add(self, digest: str, username: str, expires_at: float, by: str) -> None:
+        with self._lock:
+            self._db.execute("DELETE FROM setup_codes WHERE username=? OR expires_at<?", (username, time.time()))
+            self._db.execute("INSERT INTO setup_codes VALUES (?,?,?,?)", (digest, username, expires_at, by))
+            self._db.commit()
+
+    def setup_code_ok(self, digest: str, username: str, use: bool = False) -> bool:
+        with self._lock:
+            ok = self._db.execute("SELECT 1 FROM setup_codes WHERE digest=? AND username=? AND expires_at>?",
+                                  (digest, username, time.time())).fetchone() is not None
+            if ok and use:
+                self._db.execute("DELETE FROM setup_codes WHERE digest=?", (digest,))
+                self._db.commit()
+            return ok
+
+    # ------------------------------------------------------------ customer assignments
+    def assign(self, username: str, customer_id: str | None, ticket_id: str | None, by: str) -> int:
+        with self._lock:
+            cur = self._db.execute("INSERT INTO assignments (username, customer_id, ticket_id, assigned_by, assigned_at) "
+                                   "VALUES (?,?,?,?,?)", (username, customer_id, ticket_id, by, time.time()))
+            self._db.commit()
+            return int(cur.lastrowid)
+
+    def unassign(self, id: int) -> bool:
+        with self._lock:
+            cur = self._db.execute("DELETE FROM assignments WHERE id=?", (id,))
+            self._db.commit()
+            return cur.rowcount == 1
+
+    def assignments(self, username: str | None = None) -> list[dict[str, Any]]:
+        q, args = "SELECT * FROM assignments", []
+        if username is not None:
+            q, args = q + " WHERE username=?", [username]
+        with self._lock:
+            return [dict(r) for r in self._db.execute(q + " ORDER BY id", args)]

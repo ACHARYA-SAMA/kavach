@@ -100,6 +100,9 @@ export interface QueryResult {
 }
 
 export interface Meta {
+  /** demo mode: badges by name, whole tables for Support. Off means authenticator sign-in only. */
+  demo: boolean;
+  anyone_enrolled: boolean;
   max_rows: number;
   purposes: { key: string; label: string; why: string; roles: Role[]; needs: Tag[] }[];
   default_purpose: Record<Role, string>;
@@ -121,7 +124,9 @@ export interface Grant {
   table: string;
   column: string;
   key_column: string;
-  key_value: string;
+  /** kept only while the request can still be used */
+  key_value: string | null;
+  key_digest: string;
   reason: string;
   purpose: string;
   status: "pending" | "approved" | "denied" | "expired" | "revoked";
@@ -130,6 +135,23 @@ export interface Grant {
   note: string | null;
   expires_at: number | null;
   reveals: number;
+}
+
+export interface Assignment {
+  id: number;
+  username: string;
+  customer_id: string | null;
+  ticket_id: string | null;
+  assigned_by: string;
+  assigned_at: number;
+}
+
+export interface Setup {
+  username: string;
+  secret: string;
+  link: string;
+  /** QR modules, one string of 0s and 1s per row */
+  qr: string[];
 }
 
 export interface UserRisk {
@@ -202,6 +224,14 @@ export type Preview = Record<Tag, { sample: string; kind: string | null; roles: 
 
 const TOKENS_KEY = "kavach.tokens";
 const tokens: Record<string, string> = JSON.parse(localStorage.getItem(TOKENS_KEY) || "{}");
+let demo = true;
+const keep = (username: string, token: string | null) => {
+  if (token) tokens[username] = token;
+  else delete tokens[username];
+  localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
+};
+/** Fired when the server stops accepting a badge outside demo mode: the app goes back to the sign-in page. */
+export const SIGNED_OUT = "kavach:signed-out";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -220,9 +250,13 @@ async function call<T>(path: string, init: RequestInit = {}, as?: string, retrie
     },
   });
   if (res.status === 401 && as && !retried) {
-    // the badge expired (12 h) or the server has a new secret: pick it up again once
-    await api.login(as);
-    return call<T>(path, init, as, true);
+    if (demo) {
+      // the badge expired (12 h) or the server has a new secret: pick it up again once
+      await api.login(as);
+      return call<T>(path, init, as, true);
+    }
+    keep(as, null);
+    dispatchEvent(new Event(SIGNED_OUT));
   }
   if (!res.ok) {
     let msg = res.statusText;
@@ -239,20 +273,44 @@ async function call<T>(path: string, init: RequestInit = {}, as?: string, retrie
 
 const post = <T,>(path: string, body: unknown, as: string) => call<T>(path, { method: "POST", body: JSON.stringify(body) }, as);
 
+const signedIn = async (path: string, body: unknown): Promise<User> => {
+  const r = await call<{ token: string; user: User }>(path, { method: "POST", body: JSON.stringify(body) });
+  keep(r.user.username, r.token);
+  return r.user;
+};
+
+/** Read a server-sent event stream with fetch, so the badge goes in the Authorization header, not the address. */
+async function stream(path: string, as: string, onEvent: (ev: Record<string, unknown>) => void, signal: AbortSignal) {
+  const res = await fetch(path, { headers: { Authorization: `Bearer ${tokens[as] ?? ""}` }, signal });
+  if (!res.ok || !res.body) throw new ApiError(res.status, res.status === 403 ? "Only Admins can run the scanner." : res.statusText);
+  const reader = res.body.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    buffer += value;
+    const events = buffer.split("\n\n");
+    buffer = events.pop() ?? "";
+    for (const e of events) if (e.startsWith("data: ")) onEvent(JSON.parse(e.slice(6)));
+  }
+}
+
 export const api = {
-  users: () => call<User[]>("/api/users"),
-  async login(username: string): Promise<User> {
-    const r = await call<{ token: string; user: User }>("/api/login", {
-      method: "POST",
-      body: JSON.stringify({ username }),
-    });
-    tokens[username] = r.token;
-    localStorage.setItem(TOKENS_KEY, JSON.stringify(tokens));
-    return r.user;
-  },
+  setDemo: (on: boolean) => { demo = on; },
+  users: (as?: string) => call<User[]>("/api/users", {}, as),
+  /** A demo badge, by name. Only works in demo mode. */
+  login: (username: string) => signedIn("/api/login", { username }),
+  /** The six-digit code from an authenticator app. */
+  signIn: (username: string, code: string) => signedIn("/api/login", { username, code }),
+  setup: (username: string, setup_code?: string) =>
+    call<Setup>("/api/totp/setup", { method: "POST", body: JSON.stringify({ username, setup_code: setup_code || null }) }),
+  confirm: (username: string, code: string, setup_code?: string) => signedIn("/api/totp/confirm", { username, code, setup_code: setup_code || null }),
+  invite: (as: string, username: string) => post<{ username: string; setup_code: string; minutes: number }>("/api/totp/invite", { username }, as),
+  me: (as: string) => call<User>("/api/me", {}, as),
+  forget: (username: string) => keep(username, null),
   token: (username: string) => tokens[username],
   backends: (as: string) => call<BackendStatus[]>("/api/backends", {}, as),
-  ensure: async (username: string) => { if (!tokens[username]) await api.login(username); },
+  ensure: async (username: string) => { if (!tokens[username] && demo) await api.login(username); },
   meta: () => call<Meta>("/api/meta"),
   schema: (as: string, backend: string) =>
     call<{ tables: { name: string; columns: { name: string }[] }[] }>(`/api/schema?backend=${backend}`, {}, as),
@@ -268,7 +326,10 @@ export const api = {
   risk: (as: string) => call<UserRisk[]>("/api/risk/users", {}, as),
   performance: (as: string) => call<Performance>("/api/performance", {}, as),
   resetDemo: (as: string) => post<{ ok: boolean }>("/api/demo/reset", {}, as),
-  reportUrl: (as: string, backend: string) => `/api/report?backend=${backend}&token=${encodeURIComponent(tokens[as] || "")}`,
+  report: (as: string, backend: string) => call<string>(`/api/report?backend=${backend}`, {}, as),
+  assignments: (as: string) => call<{ enforced: boolean; roles: Role[]; assignments: Assignment[] }>("/api/assignments", {}, as),
+  assign: (as: string, username: string, id: { customer_id?: string; ticket_id?: string }) => post<Assignment>("/api/assignments", { username, ...id }, as),
+  unassign: (as: string, id: number) => call(`/api/assignments/${id}`, { method: "DELETE" }, as),
   catalog: (as: string, backend: string) => call<Finding[]>(`/api/catalog?backend=${backend}`, {}, as),
   override: (as: string, backend: string, f: Finding, tag: string) =>
     call(`/api/catalog/${backend}/${encodeURIComponent(f.table)}/${encodeURIComponent(f.column)}`, {
@@ -284,8 +345,8 @@ export const api = {
   integrity: (as: string, backend: string) => call<Integrity>(`/api/integrity?backend=${backend}`, {}, as),
   views: (as: string, backend: string, role: string) =>
     call<string>(`/api/views?backend=${backend}&role=${role}`, {}, as),
-  scanUrl: (as: string, backend: string) =>
-    `/api/scan/stream?backend=${backend}&token=${encodeURIComponent(tokens[as] || "")}`,
+  scan: (as: string, backend: string, onEvent: (ev: Record<string, unknown>) => void, signal: AbortSignal) =>
+    stream(`/api/scan/stream?backend=${backend}`, as, onEvent, signal),
 };
 
 export const TAG_INFO: Record<Tag, { short: string; label: string; color: string; blurb: string }> = {

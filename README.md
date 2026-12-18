@@ -18,8 +18,14 @@ Dhaal (ढाल, shield).
 
 ## Five minutes for judges
 
-Short on time? Press **Take the 90-second tour** on the front page. It runs offline. Before a new judge, use **Reset the demo**
+The front page starts under a cloth printed with masked values. Grab it and pull: it stretches, tears and falls. Or press
+**Let it drop**, or any key. Behind it is the sign-in desk.
+
+Short on time? Press **take the 90-second tour** on the sign-in desk. It runs offline. Before a new judge, use **Reset the demo**
 at the bottom of the Proof page (as an Admin).
+
+0. Optional: **First time here? Set up an authenticator**. Type a username, scan the QR code with Google or Microsoft
+   Authenticator, type the six digits. In demo mode no setup code is needed.
 
 1. Wear **Anita's** badge (Admin). Under *See the masking*, choose *One customer, every identifier*. Everything shows. (A few
    Aadhaar numbers say "stored like this": the bank's own records hold them cut short.)
@@ -67,6 +73,16 @@ powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -SqliteOnly
 
 Leave out `-SqliteOnly` for all three databases (needs Docker inside WSL and a `.env` file, below). Open http://localhost:8765.
 
+`start.ps1` runs in **demo mode** (`KAVACH_DEMO=1`): the nine sample badges work by name and Support sees every customer, so the
+three badges can be compared on the same rows. Add `-Real` to leave demo mode off, which is the default anywhere the setting
+isn't given:
+
+- The only way in is a six-digit code from an authenticator app. Someone with access to the server runs
+  `kavach enroll <username>`; it prints a one-time setup code (15 minutes). On the sign-in page, *Set up an authenticator*,
+  type it in and scan the QR code. Admins can also make setup codes on the **Access** page. Nobody enrolled means nobody gets in.
+- The server decides the role from `data/users.csv`. A badge issued in demo mode stops working outside it.
+- Support sees only the customers assigned to them on the Access page, directly or through a case that is still open.
+
 **Mac or Linux**: the same steps with `python3 -m venv .venv` and `.venv/bin/python`, then
 `KAVACH_BACKENDS=sqlite backend/.venv/bin/python -m uvicorn kavach.api:app --app-dir backend --port 8765`.
 
@@ -87,9 +103,12 @@ kavach query --as support "SELECT * FROM cards LIMIT 5"
 kavach compare                                one record, three badges
 kavach parity --as analyst "SELECT ..."       every database, same answer?
 kavach verify                                 are the seals unbroken?
+kavach enroll admin_anita                     one-time setup code for an authenticator
+kavach audit-clean [--apply]                  rewrite audit entries written before values were scrubbed
 ```
 
-**Postman**: import `frontend/public/kavach.postman_collection.json` and run the folders in order (24 requests, 42 checks).
+**Postman**: import `frontend/public/kavach.postman_collection.json` and run the folders in order (25 requests, 44 checks).
+The sign-ins in its first folder need demo mode.
 
 ## How it works
 
@@ -148,8 +167,19 @@ What is still possible, on purpose or by nature:
   stored could. Doubtful cells show how sure Kavach is.
 - The exit check can tell someone who guesses a complete identifier that it exists, at the cost of a blocked answer and a red
   flag in the audit trail.
-- Sign-in is the organisers' nine demo users without passwords. The server, not the browser, decides the role. Replace
-  `auth.py` with your SSO for real use, and give Kavach a SELECT-only database account.
+- Outside demo mode, sign-in is a TOTP code from an authenticator app (secrets stored encrypted with a key derived from
+  `KAVACH_SECRET`, each code accepted once, five wrong codes lock the username for five minutes). It is one factor, not a
+  password plus a code, and sessions are signed tokens that can't be revoked before their 12 hours end. For real use, put
+  Kavach behind your SSO and give it a SELECT-only database account.
+- Session tokens travel only in the `Authorization` header. A request with a token in its address is refused, so tokens stay
+  out of server logs and browser history. The report and the scan stream are fetched with the header too.
+- The audit trail and the compliance report keep who, when, what kind of question, the purpose and the outcome. Values typed
+  into a query become `?`, a query refused before it could be read is kept as a fixed note, a database's own error text is not
+  kept, break-glass records appear as keyed fingerprints and reasons with identifiers redacted. Entries written before this
+  are withheld when shown; [docs/audit-retention.md](docs/audit-retention.md) has the cleanup plan.
+- Outside demo mode Support reads only assigned customers: every bank table in a query is cut down to them before anything is
+  joined, counted or totalled, and break-glass checks the assignment when asking and again when showing. The
+  re-identification meter is left out for them, because it counts whole tables.
 - The exported database views are a second layer, not a replacement: views can't trace queries or scrub text.
 
 The compliance report (Proof page, as an Admin) maps all this to the DPDP Act and Rules, RBI directions, PCI DSS, GDPR and HIPAA.
@@ -159,7 +189,7 @@ It is a working aid, not a certificate.
 
 ```powershell
 cd backend
-.venv\Scripts\python.exe -m pytest -q      # 268 tests; those for PostgreSQL and MySQL skip if they aren't running
+.venv\Scripts\python.exe -m pytest -q      # 296 tests; those for PostgreSQL and MySQL skip if they aren't running
 cd ..
 node scripts/run_postman.mjs               # needs the app running
 node scripts/shots.mjs out scripts/audit.json   # contrast, names, sizes and overflow on every page

@@ -1,3 +1,4 @@
+import { flushSync } from "react-dom";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api, type BackendStatus, type Meta, type QueryResult, type Role, type User } from "./api";
 import { SCENARIOS } from "./presets";
@@ -21,7 +22,8 @@ interface Desk {
   user: User;
   admin: User;
   meta: Meta;
-  wear: (u: User) => Promise<void>;
+  /** from: the badge that was pressed, where the new colour floods in from */
+  wear: (u: User, from?: HTMLElement) => Promise<void>;
   signOut: () => void;
   page: PageId;
   go: (p: PageId) => void;
@@ -51,6 +53,17 @@ export const useDesk = () => {
   if (!d) throw new Error("useDesk outside the desk");
   return d;
 };
+
+/** Change badge with the new colour flooding out from the badge pressed. Instant without View Transitions or with
+    reduced motion. */
+function flood(from: HTMLElement | undefined, change: () => void) {
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => unknown };
+  if (!from || !doc.startViewTransition || matchMedia("(prefers-reduced-motion: reduce)").matches) return change();
+  const r = from.getBoundingClientRect();
+  document.documentElement.style.setProperty("--flood-x", `${r.left + r.width / 2}px`);
+  document.documentElement.style.setProperty("--flood-y", `${r.top + r.height / 2}px`);
+  doc.startViewTransition(() => flushSync(change));
+}
 
 const pageFromHash = (): PageId => PAGES.find((p) => p.id === location.hash.slice(1))?.id ?? "query";
 const saved = (k: string) => localStorage.getItem(`kavach.${k}`);
@@ -98,8 +111,10 @@ export function DeskProvider({ users, meta, first, onSignOut, children }: {
     setRunning(true);
     setError(null);
     try {
-      if (mode === "compare") await api.ensure(admin.username);
-      const r = mode === "compare" ? await api.compare(admin.username, where, text, limit, purpose) : await api.query(who.username, where, text, limit, purpose);
+      // in demo mode the comparison is fetched once as an Admin whatever badge is worn; otherwise only Admins compare
+      const lead = meta.demo ? admin : who;
+      if (mode === "compare") await api.ensure(lead.username);
+      const r = mode === "compare" ? await api.compare(lead.username, where, text, limit, purpose) : await api.query(who.username, where, text, limit, purpose);
       if (mine !== turn.current) return;
       setHow(mode);
       setResult(r);
@@ -113,10 +128,10 @@ export function DeskProvider({ users, meta, first, onSignOut, children }: {
   const desk: Desk = {
     users, user, admin, meta, page, backends, backend, schema, sql, scenario, limit, setLimit, how, result, running, error, refreshBackends,
     purpose: purposes[user.role],
-    wear: async (u) => {
+    wear: async (u, from) => {
       await api.ensure(u.username);
       save("user", u.username);
-      setUser(u);
+      flood(from, () => setUser(u));
       if (result) await ask(u, backend, sql, "single", purposes[u.role]);
     },
     signOut: () => { localStorage.removeItem("kavach.user"); onSignOut(); },

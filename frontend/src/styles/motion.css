@@ -1,0 +1,119 @@
+/* Motion across the console. Everything here moves only for people who haven't asked their system for less motion;
+   with reduced motion every element is drawn in its final, still state. Movement uses transform, translate, rotate,
+   opacity and clip-path only, so nothing reflows while it plays. */
+@media (prefers-reduced-motion: no-preference) {
+  /* ------------------------------------------------ changing badge: the new colour floods out of the badge pressed */
+  ::view-transition-old(root) { animation: none; }
+  ::view-transition-new(root) { animation: flood 0.62s cubic-bezier(0.3, 0.7, 0.2, 1); }
+  @keyframes flood { from { clip-path: circle(0 at var(--flood-x, 50%) var(--flood-y, 0)); } to { clip-path: circle(150vmax at var(--flood-x, 50%) var(--flood-y, 0)); } }
+
+  /* ------------------------------------------------ arriving on a page */
+  .stage__text > * { animation: rise 0.5s var(--ease) both; }
+  .stage__text > :nth-child(2) { animation-delay: 70ms; }
+  .stage__text > :nth-child(3) { animation-delay: 140ms; }
+  .stage img { animation: tumble-in 0.75s cubic-bezier(0.3, 1.45, 0.5, 1) 0.08s both, drift 7s ease-in-out 0.9s infinite; }
+  .body > *, .ask__main > *, .ask__side { animation: rise 0.45s var(--ease) both; }
+  .body > :nth-child(2), .ask__main > :nth-child(2) { animation-delay: 70ms; }
+  .body > :nth-child(3), .ask__main > :nth-child(3) { animation-delay: 140ms; }
+  .body > :nth-child(n + 4), .ask__main > :nth-child(n + 4) { animation-delay: 210ms; }
+  .ask__side { animation-delay: 120ms; }
+  @keyframes rise { from { opacity: 0; translate: 0 18px; } }
+  @keyframes tumble-in { from { opacity: 0; translate: 0 34px; rotate: -5deg; scale: 0.9; } }
+  @keyframes drift { 50% { translate: 0 -7px; } }
+
+  /* ------------------------------------------------ the shell */
+  .nav a { transition: background-color 0.15s, translate 0.15s; }
+  .nav a:hover { translate: 0 -2px; }
+  .nav a[aria-current] { animation: pill 0.4s cubic-bezier(0.3, 1.6, 0.5, 1); }
+  @keyframes pill { from { scale: 0.7; } }
+  .crew button { transition: background-color 0.15s, translate 0.15s; }
+  .crew button:hover { translate: 0 -2px; }
+  .crew button:hover .portrait { animation: wiggle 0.45s ease-in-out; }
+  .crew button[aria-pressed="true"] { animation: pill 0.45s cubic-bezier(0.3, 1.6, 0.5, 1); }
+  .brand .dhaal { transition: rotate 0.25s cubic-bezier(0.3, 1.6, 0.5, 1); }
+  .brand:hover .dhaal { rotate: -10deg; }
+  @keyframes wiggle { 25% { rotate: -8deg; } 75% { rotate: 8deg; } }
+
+  /* ------------------------------------------------ Dhaal, buttons, notices */
+  .dhaal > g { transform-box: fill-box; transform-origin: 50% 100%; animation: breathe 3.6s ease-in-out infinite; }
+  @keyframes breathe { 50% { translate: 0 -2.5px; scale: 1 1.012; } }
+  .says__bubble { transform-origin: 0 50%; animation: bubble 0.4s cubic-bezier(0.3, 1.6, 0.5, 1) 0.1s both; }
+  @keyframes bubble { from { opacity: 0; scale: 0.6; } }
+  .btn { transition: background-color 0.15s, translate 0.12s, box-shadow 0.12s; }
+  .btn:hover:not(:disabled) { translate: 0 -2px; box-shadow: 0 6px 0 var(--ink); }
+  .btn:active:not(:disabled) { translate: 0 0; box-shadow: 0 0 0 var(--ink); }
+  .btn .icon { transition: rotate 0.25s cubic-bezier(0.3, 1.6, 0.5, 1), scale 0.25s; }
+  .btn:hover:not(:disabled) .icon { rotate: -10deg; scale: 1.15; }
+  .notice { animation: notice 0.4s cubic-bezier(0.3, 1.4, 0.5, 1) both; }
+  .notice--block .notice__icon { animation: shake 0.5s 0.2s; }
+  .notice--ok .notice__icon { animation: thump 0.5s cubic-bezier(0.3, 1.8, 0.5, 1) 0.2s both; }
+  @keyframes notice { from { opacity: 0; translate: -14px 0; } }
+  @keyframes shake { 20%, 60% { translate: -5px 0; } 40%, 80% { translate: 5px 0; } }
+  @keyframes thump { from { scale: 0.2; rotate: -30deg; } }
+  .empty .dhaal { animation: drift 2.8s ease-in-out infinite; }
+
+  /* ------------------------------------------------ asking */
+  .menu__group { animation: rise 0.45s var(--ease) both; }
+  .menu__group:nth-child(2) { animation-delay: 90ms; }
+  .menu__group:nth-child(3) { animation-delay: 180ms; }
+  .menu li button { transition: background-color 0.15s, translate 0.15s; }
+  .menu li button:hover { translate: 4px 0; }
+  .answer[aria-busy="true"] .pipeline__gauge { animation: working 0.9s ease-in-out infinite; animation-delay: calc(var(--i, 0) * 130ms); }
+  @keyframes working { 40% { translate: 0 -5px; background: var(--sun); } }
+  .data tbody tr { animation: row 0.38s var(--ease) both; animation-delay: calc(var(--r, 0) * 22ms); }
+  @keyframes row { from { opacity: 0; translate: -10px 0; } }
+  .panel header .portrait { animation: tumble-in 0.6s cubic-bezier(0.3, 1.45, 0.5, 1) both; animation-delay: calc(var(--p, 0) * 130ms + 150ms); }
+  .risk__dial { animation: thump 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
+
+  /* ------------------------------------------------ catalog, rules, access, audit, proof */
+  .catalog__map > * { animation: rise 0.45s var(--ease) both; }
+  .catalog__map > :nth-child(2) { animation-delay: 60ms; } .catalog__map > :nth-child(3) { animation-delay: 120ms; }
+  .catalog__map > :nth-child(4) { animation-delay: 180ms; } .catalog__map > :nth-child(n + 5) { animation-delay: 240ms; }
+  .glass > li { animation: rise 0.45s var(--ease) both; }
+  .stamp { animation: stamp 0.5s cubic-bezier(0.3, 1.7, 0.5, 1) both; }
+  @keyframes stamp { from { scale: 2.2; rotate: -14deg; opacity: 0; } }
+  .glass__left .icon { animation: wiggle 1s ease-in-out infinite; }
+  .audit__list > li { animation: rise 0.4s var(--ease) both; }
+  .audit__list > li:nth-child(2) { animation-delay: 40ms; } .audit__list > li:nth-child(3) { animation-delay: 80ms; }
+  .audit__list > li:nth-child(4) { animation-delay: 120ms; } .audit__list > li:nth-child(n + 5) { animation-delay: 160ms; }
+  .odd__bar span, .speed__track span { transform-origin: 0 50%; animation: grow 0.9s var(--ease) 0.2s both; }
+  @keyframes grow { from { scale: 0 1; } }
+  .team__list li { animation: rise 0.35s var(--ease) both; animation-delay: calc(var(--i, 0) * 30ms); }
+  .team__code code { animation: stamp 0.5s cubic-bezier(0.3, 1.7, 0.5, 1) both; }
+
+  /* ------------------------------------------------ the front door */
+  .cloth__pin { animation: pin-in 0.4s cubic-bezier(0.3, 1.8, 0.5, 1) both; animation-delay: calc(var(--i, 0) * 35ms + 200ms); }
+  .cloth[data-down] .cloth__pin { animation: pin-out 0.6s ease-in both; animation-delay: calc(var(--i, 0) * 18ms); }
+  @keyframes pin-in { from { scale: 0; translate: 0 -30px; } }
+  @keyframes pin-out { to { translate: 0 -60px; rotate: 200deg; opacity: 0; } }
+  .cloth__ui { animation: rise 0.5s var(--ease) 0.8s both; }
+  .door h1 { animation: rise 0.6s var(--ease) both; }
+  .door .hero__line { animation: rise 0.6s var(--ease) 0.1s both; }
+  .front[data-unveiled] .desk { animation: desk-in 0.75s cubic-bezier(0.3, 1.35, 0.5, 1) 0.1s both; }
+  @keyframes desk-in { from { opacity: 0; translate: 0 70px; rotate: 3deg; } }
+  .hero__art { animation: arrive 0.6s var(--ease) both, drift 8s ease-in-out 0.6s infinite; }
+  .code__box b { animation: digit 0.25s cubic-bezier(0.3, 1.8, 0.5, 1); }
+  @keyframes digit { from { scale: 0.3; translate: 0 8px; } }
+  .code:focus-within .code__box[data-on]:empty::after { content: ""; width: 3px; height: 28px; border-radius: 2px; background: var(--ink); animation: caret 1s steps(2) infinite; }
+  @keyframes caret { 50% { opacity: 0; } }
+  .code[data-state="wrong"] { animation: shake 0.45s; }
+  .code[data-state="right"] .code__box { animation: correct 0.45s cubic-bezier(0.3, 1.8, 0.5, 1) both; animation-delay: calc(var(--i) * 55ms); }
+  @keyframes correct { 40% { translate: 0 -9px; } }
+  .countdown__left { transition: stroke-dashoffset 1s linear, stroke 0.3s; }
+  .countdown[data-low] b { animation: thump 0.5s cubic-bezier(0.3, 1.8, 0.5, 1); }
+  .qr svg { animation: print 1s steps(16) both; }
+  @keyframes print { from { clip-path: inset(0 0 100% 0); } }
+  .qr__beam { animation: beam 2.4s ease-in-out 1s infinite; }
+  @keyframes beam { 0% { top: 6px; opacity: 0; } 15%, 85% { opacity: 0.9; } 100% { top: calc(100% - 10px); opacity: 0; } }
+  .desk__steps li { animation: rise 0.4s var(--ease) both; animation-delay: calc(var(--n, 0) * 90ms + 300ms); }
+  .desk__steps li:nth-child(2) { --n: 1; } .desk__steps li:nth-child(3) { --n: 2; }
+  .ribbons__flow { stroke-dasharray: 16 230; animation: flow 3.2s linear infinite; }
+  @keyframes flow { to { stroke-dashoffset: -246; } }
+  .badge { transform-origin: 50% 0; animation: sway 5s ease-in-out infinite; animation-delay: calc(var(--i, 0) * -1.7s); }
+  @keyframes sway { 25% { rotate: 0.8deg; } 75% { rotate: -0.8deg; } }
+  .badge:hover .portrait { animation: wiggle 0.45s ease-in-out; }
+  .how__gauge { animation: gauge 5s ease-in-out infinite; animation-delay: calc(var(--i, 0) * 1s); }
+  @keyframes gauge { 0%, 14%, 100% { scale: 1; } 6% { scale: 1.14; rotate: -6deg; } }
+  .how__pipe li::before { background: linear-gradient(#fff 5px, transparent 5px), repeating-linear-gradient(90deg, #cfc9e2 0 26px, #b4abd3 26px 34px); animation: pipe 1.6s linear infinite; }
+  @keyframes pipe { to { background-position: 0 0, 34px 0; } }
+}

@@ -887,8 +887,13 @@
           "name": "Compliance report",
           "request": {
             "method": "GET",
-            "header": [],
-            "url": "{{base}}/api/report?backend={{database}}&token={{admin}}",
+            "header": [
+              {
+                "key": "Authorization",
+                "value": "Bearer {{admin}}"
+              }
+            ],
+            "url": "{{base}}/api/report?backend={{database}}",
             "description": ""
           },
           "event": [
@@ -899,6 +904,27 @@
                 "exec": [
                   "pm.test('answers 200', () => pm.response.to.have.status(200));",
                   "pm.test(\"maps to DPDP\", () => { pm.expect(pm.response.text()).to.include('DPDP Act 2023'); });"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "name": "A badge in the address is refused",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{base}}/api/report?backend={{database}}&token={{admin}}",
+            "description": "Addresses land in server logs and browser history, so tokens travel in the Authorization header only."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('answers 400', () => pm.response.to.have.status(400));",
+                  "pm.test(\"says to use the header\", () => { pm.expect(pm.response.json().detail).to.include('Authorization header'); });"
                 ]
               }
             }

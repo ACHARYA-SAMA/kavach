@@ -1,14 +1,17 @@
 """Break-glass: one field, of one record, for fifteen minutes, with a written reason and a second pair of eyes.
 
 The grant never loosens a query. It opens a separate door that returns exactly one value, and every step (asked,
-approved, denied, revealed, revoked) goes into the audit trail."""
+approved, denied, revealed, revoked) goes into the audit trail. The trail names the field and a keyed fingerprint of
+the record, never the key itself; reasons and notes are kept with every identifier in them redacted, and the record key
+is dropped once the request can no longer be used. Outside demo mode Support can only ask about assigned customers."""
 from __future__ import annotations
 
 import time
 from typing import Any
 
 from . import connectors, purposes
-from .engine import _jsonable, effective_tag
+from .engine import MaskingEngine, _jsonable, effective_tag
+from .lineage import QueryRejected
 from .store import Store
 
 MINUTES = 15
@@ -22,11 +25,22 @@ class Refused(Exception):
         self.status = status
 
 
-def _log(store: Store, user: dict, g: dict, outcome: str, text: str) -> int:
-    where = f"{g['table']}.{g['column']} where {g['key_column']} = {g['key_value']}"
-    return store.log(username=user["username"], role=user["role"], backend=g["backend"], sql=f"break-glass: {where}",
+def _log(store: Store, user: dict, g: dict, outcome: str) -> int:
+    return store.log(username=user["username"], role=user["role"], backend=g["backend"],
+                     event=f"break-glass: {g['table']}.{g['column']} of record {g['key_digest']}",
                      outcome=outcome, rows=int(outcome == "UNMASKED"), purpose=g.get("purpose"),
-                     flags=[{"level": "warn", "code": f"GLASS_{outcome}", "message": text}], mode="break-glass")
+                     flags=[{"level": "warn", "code": f"GLASS_{outcome}"}], mode="break-glass")
+
+
+def _assigned(engine: MaskingEngine, user: dict, backend: connectors.Backend, g: dict, key: str) -> int | None:
+    """How many assigned rows have this key; None when the user isn't limited to assigned customers."""
+    scope = engine.scope(user, backend, engine.store.catalog_index(backend.key))
+    if scope is None:
+        return None
+    try:
+        return scope.holds(lambda sql: backend.run(sql, 1), g["table"], g["key_column"], key)
+    except QueryRejected as e:
+        raise Refused(403, e.message) from e
 
 
 def _get(store: Store, id: int) -> dict[str, Any]:
@@ -36,7 +50,8 @@ def _get(store: Store, id: int) -> dict[str, Any]:
     return found[0]
 
 
-def request(store: Store, user: dict, g: dict[str, Any]) -> dict[str, Any]:
+def request(engine: MaskingEngine, user: dict, g: dict[str, Any]) -> dict[str, Any]:
+    store = engine.store
     if user["role"] != "Support":
         raise Refused(403, "Only Support staff can ask to unmask a field: Admins see it already and Analysts never need to.")
     reason = " ".join(g["reason"].split())
@@ -66,6 +81,8 @@ def request(store: Store, user: dict, g: dict[str, Any]) -> dict[str, Any]:
     if key_tag and store.policy()[key_tag][user["role"]] != "CLEAR":
         raise Refused(400, "That key is itself masked for you. Use one you can see.")
     g["key_column"] = key_entry["column"]
+    if _assigned(engine, user, backend, g, g["key_value"]) == 0:      # before any lookup, so it can't probe others
+        raise Refused(403, "No customer assigned to you has that key.")
     matches = len(backend.lookup(g["table"], g["column"], g["key_column"], g["key_value"]))
     if matches != 1:
         raise Refused(400, "No record has that key." if not matches else
@@ -74,37 +91,44 @@ def request(store: Store, user: dict, g: dict[str, Any]) -> dict[str, Any]:
             and all(r[k] == g[k] for k in ("backend", "table", "column", "key_column", "key_value"))]
     if live:
         raise Refused(409, f"You already have a {live[0]['status']} request for this field.")
-    id = store.glass_add(**{**g, "reason": reason, "username": user["username"]})
-    _log(store, user, g, "ASKED", reason)
+    id = store.glass_add(**{**g, "reason": engine.clean(reason, backend), "username": user["username"]})
+    _log(store, user, _get(store, id), "ASKED")
     return _get(store, id)
 
 
-def decide(store: Store, admin: dict, id: int, approve: bool, note: str) -> dict[str, Any]:
+def decide(engine: MaskingEngine, admin: dict, id: int, approve: bool, note: str) -> dict[str, Any]:
+    store = engine.store
     g = _get(store, id)
     status = "approved" if approve else "denied"
-    if not store.glass_decide(id, status, admin["username"], note.strip(), time.time() + MINUTES * 60 if approve else None):
+    note = engine.clean(" ".join(note.split()), connectors.get(g["backend"])) if note.strip() else ""
+    if not store.glass_decide(id, status, admin["username"], note, time.time() + MINUTES * 60 if approve else None):
         raise Refused(409, f"This request was already {g['status']}.")
-    _log(store, admin, g, status.upper(), f"{status.capitalize()} for {g['username']}"
-         + (f", {MINUTES} minutes" if approve else "") + (f": {note.strip()}" if note.strip() else ""))
+    _log(store, admin, g, status.upper())
     return _get(store, id)
 
 
-def revoke(store: Store, admin: dict, id: int) -> dict[str, Any]:
+def revoke(engine: MaskingEngine, admin: dict, id: int) -> dict[str, Any]:
+    store = engine.store
     g = _get(store, id)
     if g["status"] != "approved" or not store.glass_decide(id, "revoked", admin["username"], "", None):
         raise Refused(409, f"This request is {g['status']}, so there is nothing to revoke.")
-    _log(store, admin, g, "REVOKED", f"Taken back from {g['username']}")
+    _log(store, admin, g, "REVOKED")
     return _get(store, id)
 
 
-def reveal(store: Store, user: dict, id: int) -> dict[str, Any]:
+def reveal(engine: MaskingEngine, user: dict, id: int) -> dict[str, Any]:
+    store = engine.store
     g = _get(store, id)
     if g["username"] != user["username"]:
         raise Refused(403, "This grant belongs to someone else.")
-    if not store.glass_used(id):
+    key = store.glass_key(id)
+    backend = connectors.get(g["backend"])
+    if key is not None and _assigned(engine, user, backend, g, key) == 0:
+        raise Refused(403, "That customer is no longer assigned to you, so the grant can't be used.")
+    if key is None or not store.glass_used(id):
         raise Refused(403, f"This request is {_get(store, id)['status']}: nothing can be shown.")
-    values = connectors.get(g["backend"]).lookup(g["table"], g["column"], g["key_column"], g["key_value"])
+    values = backend.lookup(g["table"], g["column"], g["key_column"], key)
     if len(values) != 1:
         raise Refused(409, "The record changed since this was approved. Ask again.")
-    audit_id = _log(store, user, g, "UNMASKED", f"Shown once more under request #{id}: {g['reason']}")
+    audit_id = _log(store, user, g, "UNMASKED")
     return {"value": _jsonable(values[0]), "expires_at": g["expires_at"], "audit_id": audit_id}

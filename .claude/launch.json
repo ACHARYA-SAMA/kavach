@@ -4,13 +4,29 @@
     {
       "name": "kavach",
       "runtimeExecutable": "backend/.venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "uvicorn", "kavach.api:app", "--app-dir", "backend", "--port", "8765"],
-      "port": 8765
+      "runtimeArgs": [
+        "-m",
+        "uvicorn",
+        "kavach.api:app",
+        "--app-dir",
+        "backend",
+        "--port",
+        "8765"
+      ],
+      "port": 8765,
+      "env": {
+        "KAVACH_DEMO": "1"
+      }
     },
     {
       "name": "console-dev",
       "runtimeExecutable": "npm.cmd",
-      "runtimeArgs": ["--prefix", "frontend", "run", "dev"],
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev"
+      ],
       "port": 5173
     }
   ]

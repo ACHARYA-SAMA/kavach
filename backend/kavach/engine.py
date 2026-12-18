@@ -14,6 +14,7 @@ from .exitcheck import ExitCheck
 from .lineage import Analysis, Output, QueryRejected, analyze
 from .masking import CLEAR, REDACT, SCRUB, STRICTNESS, Masker
 from .risk import Reidentification
+from .scope import ROLES as SCOPED_ROLES, Scope
 from .store import Store
 
 IDENTIFYING = {PII_HIGH, PII_MEDIUM, PSEUDO}
@@ -98,6 +99,24 @@ class MaskingEngine:
         self._names: dict[tuple, frozenset[str]] = {}
         self.exit = ExitCheck(masker.secret)
         self.reid = Reidentification()
+        self._keys: dict[tuple[str, str], list[str]] = {}
+
+    # ------------------------------------------------------------ who may see which customers
+    def scope(self, user: dict, backend: connectors.Backend, catalog: dict) -> Scope | None:
+        """None means whole tables: Admins and Analysts always, everybody in demo mode."""
+        if settings.DEMO or user["role"] not in SCOPED_ROLES:
+            return None
+        mine = self.store.assignments(user["username"])
+
+        def keys_of(t: str) -> list[str]:
+            return self._keys.setdefault((backend.key, t), backend.keys(t))
+        return Scope(backend.dialect, catalog, keys_of, [a["customer_id"] for a in mine if a["customer_id"]],
+                     [a["ticket_id"] for a in mine if a["ticket_id"]])
+
+    def clean(self, text: str, backend: connectors.Backend) -> str:
+        """Free text someone typed (a reason, a note), with every identifier and known name in it redacted."""
+        catalog = self.store.catalog_index(backend.key)
+        return self.masker.scrub(text, {t: REDACT for t in TAGS}, self.known_names(backend, catalog))[0]
 
     # ------------------------------------------------------------ guard
     def guard(self, analysis: Analysis, role: str, catalog: dict) -> Guard:
@@ -282,7 +301,7 @@ class MaskingEngine:
         limit = max(1, min(int(limit or 200), settings.MAX_ROWS))
         role = user["role"]
         roles = roles or [role]
-        base = {"backend": backend_key, "sql": sql, "username": user["username"], "role": role,
+        base = {"backend": backend_key, "username": user["username"], "role": role,
                 "mode": "compare" if len(roles) > 1 else "query", "purpose": purpose or purposes.DEFAULT[role]}
         pipeline: list[dict[str, Any]] = []
 
@@ -290,8 +309,9 @@ class MaskingEngine:
             return round((time.perf_counter() - since) * 1000, 2)
 
         def stopped(outcome: str, code: str, message: str, flags: list[dict] | None = None, at: str = "parse") -> dict:
-            audit_id = self.store.log(**base, outcome=outcome, flags=flags or [{"code": code, "message": message}],
-                                      elapsed_ms=ms(t0))
+            # a refused question may not even parse, so only that it was refused is written down
+            audit_id = self.store.log(**base, sql=None if outcome == "REJECTED" else sql, outcome=outcome,
+                                      flags=flags or [{"code": code, "message": message}], elapsed_ms=ms(t0))
             return {"ok": False, "error": {"code": code, "message": message}, "flags": flags or [], "stopped_at": at,
                     "pipeline": pipeline, "audit_id": audit_id}
 
@@ -317,27 +337,38 @@ class MaskingEngine:
             worst = next((f for f in flags if f["level"] == "block"), flags[0])
             return stopped("BLOCKED", "INFERENCE_GUARD", worst["message"], flags, at="check")
 
+        scope = self.scope(user, backend, catalog)
+        run_sql, counted_sql, check_sql = analysis.sql, analysis.counted_sql, analysis.check_sql
+        if scope is not None:
+            try:
+                run_sql = scope.restrict(run_sql)
+                counted_sql = counted_sql and scope.restrict(counted_sql)
+                check_sql = check_sql and scope.restrict(check_sql)
+            except QueryRejected as e:
+                return stopped("BLOCKED", e.code, e.message, [{"level": "block", "code": e.code, "message": e.message}],
+                               at="check")
+
         t1 = time.perf_counter()
         groups: Groups | None = None
         try:
-            if analysis.counted_sql and any(r != "Admin" for r in roles):
-                names, rows, truncated = backend.run(analysis.counted_sql, limit)
+            if counted_sql and any(r != "Admin" for r in roles):
+                names, rows, truncated = backend.run(counted_sql, limit)
                 groups = Groups(analysis, rows)
                 width = analysis.hidden_keys + analysis.hidden_counts
                 names, rows = names[:-width], [r[:-width] for r in rows]
-                if analysis.check_sql and any(not g.blocked and g.aggregate_release and r != "Admin" for r, g in guards.items()):
-                    _, shares, cut = backend.run(analysis.check_sql, MAX_GROUPS)
+                if check_sql and any(not g.blocked and g.aggregate_release and r != "Admin" for r, g in guards.items()):
+                    _, shares, cut = backend.run(check_sql, MAX_GROUPS)
                     groups.add_shares(shares if not cut else [])
             else:
-                names, rows, truncated = backend.run(analysis.sql, limit)
+                names, rows, truncated = backend.run(run_sql, limit)
         except Exception as e:  # noqa: BLE001 - database errors are reported, not raised
             msg = str(e).splitlines()[0][:300]
             out = stopped("DB_ERROR", "DB_ERROR", msg, at="run")
             if role != "Admin":
                 # error text can quote stored values (cast errors, XPath errors): only Admins see it
                 out["error"]["message"] = (
-                    f"The database rejected the query ({type(e).__name__}). Details are in audit entry #{out['audit_id']} "
-                    f"for an Admin; error text can quote stored values, so it isn't shown to {role}.")
+                    f"The database rejected the query ({type(e).__name__}). Its error text can quote stored values, "
+                    f"so it isn't shown to {role} or kept in the audit trail. An Admin can run the same query to see it.")
             return out
         exec_ms = ms(t1)
         pipeline.append({"step": "run", "ms": exec_ms})
@@ -378,8 +409,12 @@ class MaskingEngine:
                     views[r] = {"blocked": True, "flags": flags}
                     continue
                 text_policy = {t: policy.get(t, {}).get(r, REDACT) for t in TAGS}
-                risk = self.reid.measure(backend, catalog, plans, masked_rows, lambda v, p: self.masker.apply(
+                # k is counted against whole tables, which a scoped user may not read: left out for them
+                risk = None if scope is not None else self.reid.measure(backend, catalog, plans, masked_rows, lambda v, p: self.masker.apply(
                     _jsonable(v), p.strategy, p.kind, text_policy=text_policy)[0] if p.strategy != CLEAR else _jsonable(v))
+            if scope is not None:
+                flags.append({"level": "info", "code": "ASSIGNED_ONLY",
+                              "message": "Only customers assigned to you, directly or through an open case, are included."})
             if fail_closed:
                 flags.append({"level": "warn", "code": "FAIL_CLOSED",
                               "message": "Result shape did not match the analysed query: every column masked."})
@@ -400,7 +435,7 @@ class MaskingEngine:
         if len(roles) == 1 and own["blocked"]:
             return stopped("BLOCKED", own["flags"][0]["code"], own["flags"][0]["message"], own["flags"], at="mask")
         elapsed = ms(t0)
-        audit_id = self.store.log(**base, outcome="OK", rows=len(rows), masked_columns=sorted(masked_cols_all),
+        audit_id = self.store.log(**base, sql=sql, outcome="OK", rows=len(rows), masked_columns=sorted(masked_cols_all),
                                   flags=[f for f in own.get("flags", []) if f.get("level") != "info"],
                                   elapsed_ms=elapsed)
         return {"ok": True, "audit_id": audit_id, "executed_sql": analysis.sql,

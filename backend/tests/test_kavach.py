@@ -250,7 +250,9 @@ def test_database_errors_hide_their_text_from_non_admins():
     sql = "SELECT no_such_function(card_no) FROM cards"
     assert "no_such_function" in run(ADMIN, sql)["error"]["message"].lower()
     msg = run(SUPPORT, sql)["error"]["message"]
-    assert "no_such_function" not in msg.lower() and "audit entry" in msg
+    assert "no_such_function" not in msg.lower() and "isn't shown" in msg
+    kept = client.get("/api/audit?limit=2", headers=ADMIN).json()
+    assert kept[0]["outcome"] == "DB_ERROR" and "no_such_function(" not in str(kept[0]["flags"])
 
 
 def test_analyst_free_text_is_redacted_by_default():

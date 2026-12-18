@@ -5,6 +5,8 @@
   kavach compare "SELECT ..."                 one record, three clearances
   kavach parity --as analyst "SELECT ..."     same answer from every database?
   kavach verify                               prove no stored row changed
+  kavach enroll admin_anita                   one-time setup code for someone's authenticator app
+  kavach audit-clean [--apply]                rewrite audit entries written before values were scrubbed
 """
 from __future__ import annotations
 
@@ -14,6 +16,7 @@ import os
 import re
 import shutil
 import sys
+import time
 from typing import Any
 
 INK = {"Admin": "38;5;33", "Support": "38;5;172", "Analyst": "38;5;163", "bad": "38;5;160", "good": "38;5;35",
@@ -122,6 +125,10 @@ def _parser() -> argparse.ArgumentParser:
         else:
             p.add_argument("--as", dest="role", default="support", choices=["admin", "support", "analyst"])
     sub.add_parser("verify", help="prove no stored row changed")
+    e = sub.add_parser("enroll", help="issue a one-time setup code for someone's authenticator app")
+    e.add_argument("username")
+    c = sub.add_parser("audit-clean", help="rewrite audit entries written before values were scrubbed")
+    c.add_argument("--apply", action="store_true", help="rewrite them (without it, only count them)")
     return ap
 
 
@@ -133,6 +140,15 @@ def main(argv: list[str] | None = None) -> int:
         os.environ.setdefault("KAVACH_BACKENDS", args.db)      # don't wait for databases that aren't needed
     from . import api, auth, connectors, parity, scanner, settings
 
+    if args.cmd == "enroll":
+        if args.username not in auth.users():
+            print(f"No user called {args.username} in {settings.USERS_CSV}.", file=sys.stderr)
+            return 1
+        code = auth.new_setup_code()
+        api.store.setup_code_add(auth.setup_digest(code), args.username, time.time() + auth.SETUP_MINUTES * 60, "cli")
+        print(f"\n  Setup code for {args.username}: {ink(code, 'b')}\n  It works once, for {auth.SETUP_MINUTES} minutes. "
+              f"On the sign-in page choose \"Set up an authenticator\", type it in and scan the QR code.\n")
+        return 0
     backend = connectors.get(args.db)
     state = backend.status()
     if not state["online"]:
@@ -142,6 +158,17 @@ def main(argv: list[str] | None = None) -> int:
         return _scan(args.db, backend, api, scanner)
     if args.cmd == "verify":
         return _verify(args.db, backend, settings.STATE_DIR)
+    if args.cmd == "audit-clean":
+        older = api.store.older_rows()
+        print(f"  {older['audit']} audit entries and {older['breakglass']} break-glass requests were written before "
+              f"values were scrubbed. They are already withheld when shown or exported.")
+        if not args.apply:
+            print("  Nothing changed. Run again with --apply to rewrite them in place; every entry stays.")
+            return 0
+        api._ensure_scanned(args.db)
+        done = api.store.clean_older(lambda text: api.engine.clean(text, backend) if text else text)
+        print(ink(f"  Rewrote {done['audit']} entries and {done['breakglass']} requests.", "good"))
+        return 0
     for key, b in connectors.backends().items():
         if key == args.db or args.cmd == "parity" and b.status()["online"]:
             api._ensure_scanned(key)

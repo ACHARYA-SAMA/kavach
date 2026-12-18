@@ -2,7 +2,8 @@
 
     python scripts/make_postman.py
 
-Run the folders top to bottom: the first one signs in all three badges and keeps their tokens."""
+Run the folders top to bottom: the first one signs in all three badges and keeps their tokens. Signing in by name
+works only when the server runs in demo mode (KAVACH_DEMO=1); outside it, sign in with an authenticator code."""
 import json
 from pathlib import Path
 
@@ -91,8 +92,11 @@ FOLDERS = [
         item("It's all in the diary", "GET", "/api/audit?limit=20", "admin", tests=[
             status(), check("entries are there", "pm.expect(pm.response.json().length).to.be.above(0);")]),
         item("Who is behaving oddly", "GET", "/api/risk/users", "admin", tests=[status()]),
-        item("Compliance report", "GET", "/api/report?backend={{database}}&token={{admin}}", tests=[
+        item("Compliance report", "GET", "/api/report?backend={{database}}", "admin", tests=[
             status(), check("maps to DPDP", "pm.expect(pm.response.text()).to.include('DPDP Act 2023');")]),
+        item("A badge in the address is refused", "GET", "/api/report?backend={{database}}&token={{admin}}", tests=[
+            status(400), check("says to use the header", "pm.expect(pm.response.json().detail).to.include('Authorization header');")],
+             note="Addresses land in server logs and browser history, so tokens travel in the Authorization header only."),
     ]),
 ]
 

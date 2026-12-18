@@ -98,11 +98,13 @@ def html(user: dict, backend: Backend, store: Store, seals: dict[str, Any]) -> s
             f"{c['table']}.{c['column']}", c["evidence"].get("label") or c["detector"], c["tag"].replace("_", " ").lower(),
             "set by a person" if c["overridden"] else f"{c['confidence']:.0%}", "; ".join(c["evidence"].get("notes", [])[:2])]
             for c in tagged])),
-        ("Blocked and refused queries", _table(["When", "Who", "Query", "Why"], [[
+        ("Blocked and refused queries", "<p>Queries are shown with every value replaced by ?; refused ones that "
+         "couldn't be read safely aren't shown at all.</p>" + _table(["When", "Who", "Query", "Why"], [[
             _when(e["ts"]), e["username"], " ".join(e["sql"].split())[:160], e["flags"][0]["message"] if e["flags"] else ""]
             for e in stopped]) if stopped else "<p>None so far.</p>"),
-        ("Break-glass access", _table(["Asked", "Who", "Field", "Reason", "Decision", "Times shown"], [[
-            _when(g["requested_at"]), g["username"], f"{g['table']}.{g['column']} ({g['key_column']} {g['key_value']})",
+        ("Break-glass access", "<p>Records appear as keyed fingerprints and reasons with identifiers redacted: the "
+         "report is safe to pass on.</p>" + _table(["Asked", "Who", "Field", "Reason", "Decision", "Times shown"], [[
+            _when(g["requested_at"]), g["username"], f"{g['table']}.{g['column']} of record {g['key_digest']}",
             g["reason"], g["status"] + (f" by {g['decided_by']}" if g["decided_by"] else ""), g["reveals"]] for g in glass])
             if glass else "<p>Nobody has asked.</p>"),
         ("Integrity seals", _table(["Table", "Rows", "Fingerprint", "Matches baseline"], [

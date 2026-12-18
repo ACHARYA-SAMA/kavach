@@ -7,6 +7,8 @@ import "@fontsource/spline-sans-mono/latin-600.css";
 import "./styles/base.css";
 import "./styles/parts.css";
 import "./styles/screens.css";
+import "./styles/door.css";
+import "./styles/motion.css";
 import App from "./App";
 
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);

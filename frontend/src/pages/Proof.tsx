@@ -88,16 +88,40 @@ export default function Proof() {
       <Sheet flat className="takeaway" label="Take it with you">
         <h2>Take it with you</h2>
         <ul>
-          <li><b>Compliance report</b><span>Catalog, rules, refusals, seals, and how they map to DPDP, RBI, PCI DSS, GDPR and HIPAA.</span>{admin ? <a className="btn btn--plain" href={api.reportUrl(d.user.username, d.backend)} target="_blank" rel="noreferrer">Open the report</a> : <span className="fine">Wear an Admin badge to open it.</span>}</li>
+          <li><b>Compliance report</b><span>Catalog, rules, refusals, seals, and how they map to DPDP, RBI, PCI DSS, GDPR and HIPAA.</span>{admin ? <ReportButton /> : <span className="fine">Only Admins can open it.</span>}</li>
           <li><b>Postman collection</b><span>Every endpoint, with all three badges and checks on each answer.</span><a className="btn btn--plain" href="/kavach.postman_collection.json" download>Download</a></li>
           <li><b>API reference</b><span>Written by the server itself, and you can try calls on the page. Needs the internet.</span><a className="btn btn--plain" href="/docs" target="_blank" rel="noreferrer">Open</a></li>
           <li><b>Command line</b><span>The same engine, no browser.</span><code>kavach query --as support "SELECT * FROM cards"</code></li>
-          {admin && <li><b>Fresh start</b><span>Default rules, empty audit trail, no open requests. The bank's data was never changed, so there is nothing to restore there.</span><Reset onDone={() => { setTries([]); void check(); }} /></li>}
+          {admin && d.meta.demo && <li><b>Fresh start</b><span>Default rules, empty audit trail, no open requests. The bank's data was never changed, so there is nothing to restore there.</span><Reset onDone={() => { setTries([]); void check(); }} /></li>}
         </ul>
       </Sheet>
       </div>
     </>
   );
+}
+
+/** The report is fetched with the badge in a header, then opened from memory: no token ever sits in an address. */
+function ReportButton() {
+  const d = useDesk();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const open = async () => {
+    const tab = window.open("", "_blank");        // opened during the click, so it isn't blocked, then filled in
+    setBusy(true);
+    setError(null);
+    try {
+      const url = URL.createObjectURL(new Blob([await api.report(d.user.username, d.backend)], { type: "text/html" }));
+      if (tab) tab.location.href = url;
+      else Object.assign(document.createElement("a"), { href: url, download: "kavach-compliance-report.html" }).click();
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) {
+      tab?.close();
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return <span className="glass__buttons"><Btn onClick={() => void open()} disabled={busy}>{busy ? "Writing it" : "Open the report"}</Btn>{error && <span className="fine">{error}</span>}</span>;
 }
 
 function Reset({ onDone }: { onDone: () => void }) {

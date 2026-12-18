@@ -7,13 +7,14 @@ import time
 from collections import Counter
 from typing import Any
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Query
+import segno
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from . import auth, breakglass, connectors, parity, purposes, report, risk, scanner, settings, views
+from . import auth, breakglass, connectors, parity, purposes, report, risk, scanner, scope, settings, views
 from .detectors import TAGS
 from .engine import MaskingEngine
 from .masking import STRATEGIES, Masker
@@ -24,6 +25,16 @@ engine = MaskingEngine(store, Masker(settings.SECRET))
 app = FastAPI(title="Kavach — Smart Data Masking", version="1.0.0")
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_methods=["*"], allow_headers=["*"])
+
+
+@app.middleware("http")
+async def no_tokens_in_addresses(request: Request, call_next):
+    """Addresses end up in server logs, browser history and Referer headers, so a session token in one is refused,
+    not used. The console sends it in the Authorization header everywhere, the report and scan stream included."""
+    if request.url.path.startswith("/api/") and "token" in request.query_params:
+        return JSONResponse({"detail": "Send the session token in the Authorization header, never in the address."},
+                            status_code=400)
+    return await call_next(request)
 
 _scan_locks: dict[str, threading.Lock] = {}
 _baselines: dict[str, dict[str, Any]] = {}
@@ -85,7 +96,27 @@ def _ensure_scanned(key: str) -> None:
 
 # ---------------------------------------------------------------- models
 class LoginIn(BaseModel):
-    username: str
+    username: str = Field(max_length=64)
+    code: str | None = Field(default=None, max_length=12)
+
+
+class SetupIn(BaseModel):
+    username: str = Field(max_length=64)
+    setup_code: str | None = Field(default=None, max_length=32)
+
+
+class ConfirmIn(SetupIn):
+    code: str = Field(max_length=12)
+
+
+class InviteIn(BaseModel):
+    username: str = Field(max_length=64)
+
+
+class AssignIn(BaseModel):
+    username: str = Field(max_length=64)
+    customer_id: str | None = Field(default=None, max_length=40)
+    ticket_id: str | None = Field(default=None, max_length=40)
 
 
 class QueryIn(BaseModel):
@@ -112,17 +143,93 @@ def health() -> dict[str, Any]:
     return {"ok": True, "version": app.version}
 
 
+def maybe_user(authorization: str | None = Header(default=None)) -> dict[str, Any] | None:
+    token = authorization.split(" ", 1)[1] if authorization and authorization.lower().startswith("bearer ") else None
+    return auth.verify(token)
+
+
 @app.get("/api/users")
-def list_users() -> list[dict[str, str]]:
+def list_users(user: dict | None = Depends(maybe_user)) -> list[dict[str, str]]:
+    """The badge list is the demo's front door. Outside demo mode it is for signed-in staff only."""
+    if not settings.DEMO and not user:
+        raise HTTPException(401, "Sign in first.")
     return list(auth.users().values())
+
+
+_WRONG = "That username and code don't match. Codes change every 30 seconds: use the one showing now."
+
+
+def _code_for(username: str, code: str, sealed: bytes | None, via: str | None) -> int:
+    """The time step of a correct, unused code from this user's authenticator, or an HTTP error."""
+    if auth.locked(username):
+        raise HTTPException(429, "Too many wrong codes. Wait five minutes and try again.")
+    secret = auth.unseal(sealed)
+    usable = secret and (via == "invite" or settings.DEMO and via == "demo")
+    step = auth.matching_step(secret, code) if usable else None
+    if step is None:
+        auth.missed(username)
+        raise HTTPException(401, _WRONG)
+    return step
 
 
 @app.post("/api/login")
 def login(body: LoginIn) -> dict[str, Any]:
+    """With a code: authenticator sign-in, the only way in outside demo mode. Without one: a demo badge."""
     user = auth.users().get(body.username)
+    if body.code:
+        row = store.totp(body.username) if user else None
+        step = _code_for(body.username, body.code, row and row["secret"], row and row["via"])
+        if not store.totp_step(body.username, step):
+            raise HTTPException(401, "That code was already used. Wait for the next one.")
+        auth.forgive(body.username)
+        # an authenticator set up in demo mode, without a setup code, only ever gives a demo badge
+        return {"token": auth.issue(user["username"], "totp" if row["via"] == "invite" else "demo"), "user": user}
+    if not settings.DEMO:
+        raise HTTPException(401, "Enter the six-digit code from your authenticator app.")
     if not user:
         raise HTTPException(404, "Unknown user.")
-    return {"token": auth.issue(user["username"]), "user": user}
+    return {"token": auth.issue(user["username"], "demo"), "user": user}
+
+
+def _setup_allowed(body: SetupIn, use: bool = False) -> dict[str, str]:
+    """Setting up an authenticator needs a one-time setup code from an operator, except in demo mode."""
+    user = auth.users().get(body.username)
+    if auth.locked(body.username):
+        raise HTTPException(429, "Too many wrong tries. Wait five minutes and try again.")
+    if settings.DEMO and not body.setup_code and user:
+        return user
+    if not (user and body.setup_code and store.setup_code_ok(auth.setup_digest(body.setup_code), body.username, use)):
+        auth.missed(body.username)
+        raise HTTPException(403, "That setup code isn't valid for this username. Setup codes work once, for "
+                                 f"{auth.SETUP_MINUTES} minutes: ask an Admin for a new one.")
+    return user
+
+
+@app.post("/api/totp/setup")
+def totp_setup(body: SetupIn) -> dict[str, Any]:
+    """A new secret for this person's authenticator app, as a QR code. It works only after a code from it is sent
+    back to /api/totp/confirm, so a scan that went wrong never locks anyone out."""
+    user = _setup_allowed(body)
+    secret = auth.new_secret()
+    store.totp_pending(user["username"], auth.seal(secret), "demo" if settings.DEMO and not body.setup_code else "invite")
+    link = auth.link(user["username"], secret)
+    qr = segno.make(link, error="m", micro=False)
+    return {"username": user["username"], "secret": secret, "link": link,
+            "qr": ["".join("1" if c & 1 else "0" for c in row) for row in qr.matrix]}
+
+
+@app.post("/api/totp/confirm")
+def totp_confirm(body: ConfirmIn) -> dict[str, Any]:
+    _setup_allowed(body)
+    row = store.totp(body.username)
+    if not row or not row["pending"]:
+        raise HTTPException(409, "Start the setup first: scan the QR code, then send a code from the app.")
+    step = _code_for(body.username, body.code, row["pending"], row["pending_via"])
+    _setup_allowed(body, use=True)
+    store.totp_activate(body.username, step)
+    auth.forgive(body.username)
+    user = auth.users()[body.username]
+    return {"token": auth.issue(user["username"], "totp" if row["pending_via"] == "invite" else "demo"), "user": user}
 
 
 @app.get("/api/me")
@@ -132,7 +239,8 @@ def me(user: dict = Depends(current_user)) -> dict[str, Any]:
 
 @app.get("/api/meta")
 def meta() -> dict[str, Any]:
-    return {"tags": TAGS, "roles": ROLES, "strategies": STRATEGIES, "max_rows": settings.MAX_ROWS,
+    return {"demo": settings.DEMO, "anyone_enrolled": settings.DEMO or store.enrolled() > 0,
+            "tags": TAGS, "roles": ROLES, "strategies": STRATEGIES, "max_rows": settings.MAX_ROWS,
             "purposes": [{"key": p.key, "label": p.label, "why": p.why, "roles": list(p.roles),
                           "needs": [t for t in TAGS if t in p.needs]} for p in purposes.PURPOSES.values()],
             "default_purpose": purposes.DEFAULT}
@@ -185,10 +293,8 @@ def override(backend: str, table: str, column: str, body: OverrideIn, _: dict = 
 
 
 @app.get("/api/scan/stream")
-def scan_stream(backend: str = "sqlite", token: str = Query(...)) -> StreamingResponse:
-    user = auth.verify(token)
-    if not user or user["role"] != "Admin":
-        raise HTTPException(403, "Only Admins can run the scanner.")
+def scan_stream(backend: str = "sqlite", _: dict = Depends(admin_user)) -> StreamingResponse:
+    """Server-sent events, read with fetch() so the badge travels in the Authorization header."""
     b = _backend(backend)
     lock = _scan_locks.setdefault(backend, threading.Lock())
 
@@ -294,6 +400,48 @@ class DecisionIn(BaseModel):
     note: str = Field(default="", max_length=500)
 
 
+@app.post("/api/totp/invite")
+def totp_invite(body: InviteIn, user: dict = Depends(admin_user)) -> dict[str, Any]:
+    """A one-time setup code an Admin hands to a colleague, to set up their authenticator once."""
+    if body.username not in auth.users():
+        raise HTTPException(404, "Unknown user.")
+    code = auth.new_setup_code()
+    store.setup_code_add(auth.setup_digest(code), body.username, time.time() + auth.SETUP_MINUTES * 60, user["username"])
+    return {"username": body.username, "setup_code": code, "minutes": auth.SETUP_MINUTES}
+
+
+@app.get("/api/assignments")
+def list_assignments(user: dict = Depends(current_user)) -> dict[str, Any]:
+    """Which customers each Support user may see outside demo mode."""
+    return {"enforced": not settings.DEMO, "roles": sorted(scope.ROLES),
+            "assignments": store.assignments(None if user["role"] == "Admin" else user["username"])}
+
+
+@app.post("/api/assignments")
+def add_assignment(body: AssignIn, user: dict = Depends(admin_user)) -> dict[str, Any]:
+    who = auth.users().get(body.username)
+    if not who or who["role"] not in scope.ROLES:
+        raise HTTPException(400, f"Only {', '.join(sorted(scope.ROLES))} staff are limited to assigned customers.")
+    if bool(body.customer_id) == bool(body.ticket_id):
+        raise HTTPException(400, "Give either a customer ID or a case (ticket) ID.")
+    b = next((x for x in connectors.backends().values() if x.status()["online"]), None)
+    if b is None:
+        raise HTTPException(503, "No database is running to check that ID against.")
+    found = (b.lookup("customers", "customer_id", "customer_id", body.customer_id) if body.customer_id else
+             b.lookup(scope.CASES, scope.CASE_CUSTOMER, scope.CASE_ID, body.ticket_id))
+    if len(found) != 1:
+        raise HTTPException(404, "No customer has that ID." if body.customer_id else "No case has that ID.")
+    id = store.assign(body.username, body.customer_id, body.ticket_id, user["username"])
+    return next(a for a in store.assignments() if a["id"] == id)
+
+
+@app.delete("/api/assignments/{id}")
+def remove_assignment(id: int, _: dict = Depends(admin_user)) -> dict[str, Any]:
+    if not store.unassign(id):
+        raise HTTPException(404, "No such assignment.")
+    return {"ok": True}
+
+
 @app.get("/api/breakglass")
 def glass_list(user: dict = Depends(current_user)) -> dict[str, Any]:
     return {"minutes": breakglass.MINUTES,
@@ -310,22 +458,22 @@ def _glass(fn, *args: Any) -> dict[str, Any]:
 @app.post("/api/breakglass")
 def glass_request(body: GlassIn, user: dict = Depends(current_user)) -> dict[str, Any]:
     _ensure_scanned(_backend(body.backend).key)
-    return _glass(breakglass.request, store, user, body.model_dump())
+    return _glass(breakglass.request, engine, user, body.model_dump())
 
 
 @app.post("/api/breakglass/{id}/decision")
 def glass_decision(id: int, body: DecisionIn, user: dict = Depends(admin_user)) -> dict[str, Any]:
-    return _glass(breakglass.decide, store, user, id, body.approve, body.note)
+    return _glass(breakglass.decide, engine, user, id, body.approve, body.note)
 
 
 @app.post("/api/breakglass/{id}/revoke")
 def glass_revoke(id: int, user: dict = Depends(admin_user)) -> dict[str, Any]:
-    return _glass(breakglass.revoke, store, user, id)
+    return _glass(breakglass.revoke, engine, user, id)
 
 
 @app.post("/api/breakglass/{id}/reveal")
 def glass_reveal(id: int, user: dict = Depends(current_user)) -> dict[str, Any]:
-    return _glass(breakglass.reveal, store, user, id)
+    return _glass(breakglass.reveal, engine, user, id)
 
 
 @app.get("/api/risk/users")
@@ -340,11 +488,8 @@ def performance(_: dict = Depends(current_user)) -> dict[str, Any]:
 
 
 @app.get("/api/report", response_class=HTMLResponse)
-def compliance_report(backend: str = "sqlite", token: str = Query(...)) -> str:
-    """Opened in its own tab, so the badge travels as a query token like the scan stream's."""
-    user = auth.verify(token)
-    if not user or user["role"] != "Admin":
-        raise HTTPException(403, "Only Admins can export the compliance report.")
+def compliance_report(backend: str = "sqlite", user: dict = Depends(admin_user)) -> str:
+    """The console fetches it with the Authorization header and opens it from memory, so no token is in an address."""
     b = _backend(backend)
     _ensure_scanned(backend)
     return report.html(user, b, store, integrity(backend, user))
@@ -352,6 +497,8 @@ def compliance_report(backend: str = "sqlite", token: str = Query(...)) -> str:
 
 @app.post("/api/demo/reset")
 def reset_demo(user: dict = Depends(admin_user)) -> dict[str, Any]:
+    if not settings.DEMO:
+        raise HTTPException(403, "Resetting clears the audit trail, so it only works in demo mode.")
     store.reset_demo()
     for key, b in connectors.backends().items():
         if b.status()["online"]:
@@ -359,7 +506,7 @@ def reset_demo(user: dict = Depends(admin_user)) -> dict[str, Any]:
                 for ev in scanner.scan(b):
                     if ev["type"] == "column":
                         store.save_finding(key, ev["finding"])
-    store.log(username=user["username"], role=user["role"], backend="sqlite", sql="(demo reset)", outcome="RESET")
+    store.log(username=user["username"], role=user["role"], backend="sqlite", event="(demo reset)", outcome="RESET")
     return {"ok": True}
 
 

@@ -1,3 +1,3 @@
 [
-  { "name": "tour-end", "js": "btn('90-second').click(); const t0=performance.now(); const heard=[]; while(performance.now()-t0<120000){ await w(400); const p=$('.tour__bubble p')?.textContent; if(p && p!==heard.at(-1)?.[1]) heard.push([Math.round((performance.now()-t0)/1000),p]); if(p?.startsWith('Your turn')) break; } return heard.map(([s,p])=>s+'s '+p.slice(0,60)+' | '+($('.answersheet,.comic,.stopped,.evidence,.seals')?'shown':'NOTHING SHOWN'))" }
+  { "name": "tour-end", "js": "btn('Let it drop').click(); await w(2600); btn('90-second').click(); const t0=performance.now(); const heard=[]; while(performance.now()-t0<120000){ await w(400); const p=$('.tour__bubble p')?.textContent; if(p && p!==heard.at(-1)?.[1]) heard.push([Math.round((performance.now()-t0)/1000),p]); if(p?.startsWith('Your turn')) break; } return heard.map(([s,p])=>s+'s '+p.slice(0,60)+' | '+($('.answersheet,.comic,.stopped,.evidence,.seals')?'shown':'NOTHING SHOWN'))" }
 ]

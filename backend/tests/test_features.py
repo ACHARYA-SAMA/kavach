@@ -209,10 +209,10 @@ def test_staff_see_only_their_own_score():
 # ---------------------------------------------------------------- report, reset, performance
 def test_report_is_admin_only_and_holds_no_raw_identifier(clean):
     run(SUPPORT, "SELECT customer_id FROM customers WHERE mob_no LIKE '9%'")
-    page = client.get(f"/api/report?token={ADMIN['Authorization'].split()[1]}")
+    page = client.get("/api/report", headers=ADMIN)
     assert page.status_code == 200 and "DPDP Act 2023" in page.text and "support_ravi" in page.text
-    assert not any(c in page.text for c in RAW_CARDS)
-    assert client.get(f"/api/report?token={SUPPORT['Authorization'].split()[1]}").status_code == 403
+    assert not any(c in page.text for c in RAW_CARDS) and "LIKE ?" in page.text
+    assert client.get("/api/report", headers=SUPPORT).status_code == 403
 
 
 def test_demo_reset_restores_rules_and_clears_the_diary():

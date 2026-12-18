@@ -43,6 +43,30 @@ PAN and Aadhaar visible without scrolling; tags shown as their codes; partial, h
 database named in every answer and always in the top bar; "rows stored are unchanged" under every answer; a purpose says what it
 hides even when the question has none of it; oddness points in their own column; attacks end with the seals re-read.
 
+## The front door
+
+The first screen is a cloth: the bank, masked. Rani pink printed with rows of masked values (`4111-XXXX-XXXX-1924`,
+`tok_…`, `[PHONE]`), the Kavach wordmark in thick ink, a marigold sticker that says "Grab the cloth and pull", the three badge
+ribbons and a dotted tear line. It hangs from red thumbtacks.
+
+It is a real cloth (Verlet points in 3D, WebGL2), drawn the Kavach way: flat cel tones in three steps, the back of the fabric a
+deeper pink, ink where a fold turns away, and an ink outline along every edge, including every edge that tears. Pull hard and
+it tears where the strain is; tear enough, press "Let it drop" or any key, and the pins pop and it falls with a twist. Behind it
+is the sign-in desk: Dhaal reacting to what you type, six code boxes, a ring counting down the 30 seconds a code lives, and a
+QR code that prints itself line by line under a scanning beam. Without WebGL2, or with reduced motion, there is no cloth.
+
+## Motion
+
+One file, `styles/motion.css`, inside `prefers-reduced-motion: no-preference`; with reduced motion nothing moves
+(`scripts/audit.json` checks 0 running animations). Only transform, translate, rotate, scale, opacity and clip-path move.
+
+- Changing badge floods the page with the new colour, a circle growing out of the badge pressed (View Transitions).
+- Pages arrive: title, then words, then the picture tumbling in and drifting; cards and lists rise in a short stagger.
+- Dhaal breathes; speech bubbles pop; notices slide in, blocks shake, approvals thump; stamps land like stamps.
+- While a question runs, the pipeline gauges bounce in turn. Answer rows slide in; masks paint over left to right.
+- Bars grow from zero; the break-glass clock wiggles; ribbons on the front page carry light along them; the five pipeline
+  gauges on the front page pulse in order with stripes flowing between them; badges sway on their lanyards.
+
 ## Left out on purpose
 
 Plain-English questions (needs an API key and the network; the demo must work offline). Dark mode.

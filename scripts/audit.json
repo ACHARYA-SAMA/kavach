@@ -8,7 +8,7 @@
   { "name": "a7-access", "role": "Admin", "hash": "#access", "js": "await w(800); AUDIT" },
   { "name": "a8-diary", "role": "Admin", "hash": "#audit", "js": "await w(800); AUDIT" },
   { "name": "a9-proof", "role": "Admin", "hash": "#integrity", "js": "await w(2500); AUDIT" },
-  { "name": "a10-sign-in", "js": "AUDIT" },
+  { "name": "a10-sign-in", "js": "btn('Let it drop').click(); await w(2600); AUDIT" },
   { "name": "a11-ask-1024", "role": "Support", "hash": "#query", "width": 1024, "height": 768, "js": "$$('.menu li button')[0].click(); await w(1800); AUDIT" },
   { "name": "a12-compare-1024", "role": "Admin", "hash": "#query", "width": 1024, "height": 768, "js": "$$('.menu li button')[0].click(); await w(1200); btn('Compare').click(); await w(1800); AUDIT" },
   { "name": "a13-catalog-1024", "role": "Admin", "hash": "#scanner", "width": 1024, "height": 768, "js": "await w(800); AUDIT" },
@@ -16,6 +16,9 @@
   { "name": "a15-proof-1024", "role": "Admin", "hash": "#integrity", "width": 1024, "height": 768, "js": "await w(2000); AUDIT" },
   { "name": "a16-ask-phone", "role": "Support", "hash": "#query", "width": 390, "height": 844, "js": "$$('.menu li button')[0].click(); await w(1800); AUDIT" },
   { "name": "a17-catalog-phone", "role": "Admin", "hash": "#scanner", "width": 390, "height": 844, "js": "await w(800); AUDIT" },
-  { "name": "a18-sign-in-phone", "width": 390, "height": 844, "js": "AUDIT" },
+  { "name": "a18-sign-in-phone", "width": 390, "height": 844, "js": "btn('Let it drop').click(); await w(2600); AUDIT" },
+  { "name": "a10b-cloth", "js": "AUDIT" },
+  { "name": "a10c-qr", "js": "btn('Let it drop').click(); await w(2600); btn('First time').click(); await w(300); const u=$('input[name=username]'); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(u,'analyst_hetal'); u.dispatchEvent(new Event('input',{bubbles:true})); btn('Show my QR').click(); await w(1800); AUDIT" },
+  { "name": "a20-reduced-front", "reduced": true, "js": "await w(800); return document.getAnimations().filter(a => a.playState === 'running').length + ' animations running, cloth: ' + !!$('.cloth')" },
   { "name": "a19-reduced", "role": "Support", "hash": "#query", "reduced": true, "js": "$$('.menu li button')[0].click(); await w(1500); return document.getAnimations().filter(a => a.playState === 'running').length + ' animations running'" }
 ]

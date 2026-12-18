@@ -25,6 +25,9 @@ MAX_ROWS = int(os.environ.get("KAVACH_MAX_ROWS", "500"))
 STATEMENT_TIMEOUT_MS = int(os.environ.get("KAVACH_STATEMENT_TIMEOUT_MS", "8000"))
 SAMPLE_ROWS = int(os.environ.get("KAVACH_SAMPLE_ROWS", "600"))
 TOKEN_TTL_S = 12 * 3600
+# Demo mode: anyone can wear any of the nine sample badges by name, and Support sees every customer. Only for the
+# synthetic data on a laptop. Off unless set: outside demo mode the only way in is an authenticator code.
+DEMO = os.environ.get("KAVACH_DEMO", "").strip().lower() in ("1", "true", "yes", "on")
 
 
 def _load_secret() -> bytes:

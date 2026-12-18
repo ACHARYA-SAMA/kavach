@@ -37,8 +37,8 @@ export default function Catalog() {
     const queue: Finding[] = [];
     let over = false, seen = 0, total = 120;
     setTook(null); setError(null); setFound([]); setScan({ at: null, done: 0, total });
-    const src = new EventSource(api.scanUrl(d.user.username, d.backend));
-    const finish = () => { clearInterval(tick); src.close(); setScan(null); setLens(null); void load(); };
+    const src = new AbortController();
+    const finish = () => { clearInterval(tick); src.abort(); setScan(null); setLens(null); void load(); };
     const tick = setInterval(() => {
       const next = calm ? queue.splice(0) : queue.splice(0, 1);
       if (next.length) {
@@ -47,15 +47,13 @@ export default function Catalog() {
         setScan({ at: id(next.at(-1)!), done: seen, total });
       } else if (over) finish();
     }, STEP_MS);
-    stop.current = () => { clearInterval(tick); src.close(); };
-    src.onmessage = (m) => {
-      const ev = JSON.parse(m.data);
-      if (ev.type === "start") total = ev.columns;
-      if (ev.type === "column") queue.push(ev.finding);
-      if (ev.type === "done") { setTook({ ms: ev.elapsed_ms, columns: ev.columns }); over = true; src.close(); }
-      if (ev.type === "error" || ev.type === "busy") { setError(ev.type === "busy" ? "Someone else is scanning this database right now." : ev.message); over = true; src.close(); }
-    };
-    src.onerror = () => { if (!over) { setError("The scan was cut off. Try again."); over = true; src.close(); } };
+    stop.current = () => { clearInterval(tick); src.abort(); };
+    api.scan(d.user.username, d.backend, (ev) => {
+      if (ev.type === "start") total = ev.columns as number;
+      if (ev.type === "column") queue.push(ev.finding as Finding);
+      if (ev.type === "done") { setTook({ ms: ev.elapsed_ms as number, columns: ev.columns as number }); over = true; }
+      if (ev.type === "error" || ev.type === "busy") { setError(ev.type === "busy" ? "Someone else is scanning this database right now." : String(ev.message)); over = true; }
+    }, src.signal).catch((e) => { if (!over && !src.signal.aborted) { setError(e instanceof Error && e.message ? e.message : "The scan was cut off. Try again."); over = true; } }).finally(() => { over = true; });
   };
 
   useEffect(() => {
