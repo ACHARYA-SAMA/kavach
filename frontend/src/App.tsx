@@ -8,6 +8,8 @@ import { Wave } from "./toon/shapes";
 import Cover from "./pages/Cover";
 import Ask from "./pages/Ask";
 
+const Tour = lazy(() => import("./Tour"));
+
 const PAGE = {
   query: Ask,
   scanner: lazy(() => import("./pages/Catalog")),
@@ -129,8 +131,10 @@ function Shell({ here, onAdd }: { here: User[]; onAdd: () => void }) {
 
       <footer className="foot">
         <p>Synthetic data from the ZENITH '26 problem pack. Nobody here is real, and no number here should be called.</p>
+        {d.user.role === "Admin" && <Btn onClick={() => d.setTouring(true)}>Take the tour</Btn>}
         <Btn onClick={d.signOut}>Sign out {d.user.display_name}</Btn>
       </footer>
+      {d.touring && d.user.role === "Admin" && <Suspense fallback={null}><Tour onClose={() => d.setTouring(false)} /></Suspense>}
     </div>
   );
 }

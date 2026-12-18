@@ -8,6 +8,7 @@ import { Value } from "../toon/Value";
 function caption(role: Role, v: RoleView | undefined): string {
   if (!v || v.blocked) return "No answer for this badge.";
   if (role === "Admin") return "The whole person.";
+  if (v.flags?.some((f) => f.code === "SMALL_GROUP")) return "Too few people to say.";
   if (!v.columns?.some((c) => c.strategy !== "CLEAR")) return "Nothing here to hide.";
   return role === "Support" ? "Enough to help on the phone." : "A pattern, not a person.";
 }

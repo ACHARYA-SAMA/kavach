@@ -40,7 +40,7 @@ export default function Ask() {
     const fresh = d.result && d.result !== before.current;
     before.current = d.result;
     const top = answer.current?.getBoundingClientRect().top ?? 0;
-    if (fresh && top > innerHeight * 0.45) scrollBy({ top: top - 150, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
+    if (fresh && (top < 0 || top > innerHeight * 0.45)) scrollBy({ top: top - 150, behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
   }, [d.result]);
 
   const checkParity = async () => {
@@ -79,7 +79,8 @@ export default function Ask() {
             {d.error ? <Notice level="block" title="The question didn't get through" action={<Btn onClick={() => void d.run()}>Try again</Btn>}>{d.error}</Notice>
               : d.result ? <Answer result={d.result} />
               : d.running ? <Looking what="Dhaal is reading your question" />
-              : <div className="opening"><Says mood="idle" size={150}><b>Pick a question on the right, or write your own.</b><br />{d.user.role === "Admin" ? "Then compare three badges to see what Support and an Analyst would be shown." : "Everything you see is masked for your badge, on the way out."}</Says></div>}
+              : <div className="opening"><Says mood="idle" size={150}><b>Pick a question from the list, or write your own.</b><br />{d.user.role === "Admin" ? "Then compare three badges to see what Support and an Analyst would be shown." : "Everything you see is masked for your badge, on the way out."}</Says>
+                {d.user.role === "Admin" && <Btn look="ink" onClick={() => d.setTouring(true)}><Icon.play /> Show me around in 90 seconds</Btn>}</div>}
           </div>
         </div>
 
