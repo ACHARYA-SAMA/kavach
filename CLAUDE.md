@@ -15,7 +15,7 @@ Done and checked on the Windows laptop:
 - AWS: live at http://3.108.119.191 (EC2 t3.micro, ap-south-1, Elastic IP, SQLite only, plain HTTP). Image in ECR
   `kavach:latest`, built for linux/amd64; the server pulls it on boot. Python versions pinned in `backend/constraints.txt`.
   The running server still has the version from before the sign-in changes below until its image is rebuilt and pushed.
-- Engine, API, CLI: 350 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
+- Engine, API, CLI: 377 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
 - Branch staff (`teller`, `manager`): only customers whose home branch is the `branch` column of `data/staff.csv`. A Manager
   decides break-glass requests of Tellers in the same branch, never their own (`breakglass.may_decide`). Compare stays at the
   problem statement's three roles (`store.COMPARED`).
