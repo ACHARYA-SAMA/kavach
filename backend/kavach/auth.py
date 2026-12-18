@@ -140,16 +140,19 @@ _misses: dict[str, deque] = defaultdict(deque)
 def locked(username: str, where: str) -> bool:
     """Counted per address, so a stranger's wrong codes never lock the Admin out, with a ceiling over all addresses:
     100 guesses at a six-digit code in five minutes is about 1 chance in 3,000."""
-    q, now = _misses[username], time.time()
+    q, now = _misses.get(username) or deque(), time.time()
     while q and now - q[0][0] > TRIES_WINDOW_S:
         q.popleft()
     return len(q) >= TRIES_ANYWHERE or sum(w == where for _, w in q) >= TRIES
 
 
 def missed(username: str, where: str) -> None:
+    if len(_misses) > 5000:      # made-up usernames must not fill the memory
+        for name in [n for n, q in list(_misses.items()) if not q or time.time() - q[-1][0] > TRIES_WINDOW_S]:
+            _misses.pop(name, None)
     _misses[username].append((time.time(), where))
 
 
 def forgive(username: str, where: str | None = None) -> None:
     """Forget the misses from one address, or from everywhere."""
-    _misses[username] = deque(m for m in _misses[username] if where and m[1] != where)
+    _misses[username] = deque(m for m in _misses.get(username, ()) if where and m[1] != where)

@@ -15,7 +15,7 @@ Done and checked on the Windows laptop:
 - AWS: live at http://3.108.119.191 (EC2 t3.micro, ap-south-1, Elastic IP, SQLite only, plain HTTP). Image in ECR
   `kavach:latest`, built for linux/amd64; the server pulls it on boot. Python versions pinned in `backend/constraints.txt`.
   The running server still has the version from before the sign-in changes below until its image is rebuilt and pushed.
-- Engine, API, CLI: 315 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
+- Engine, API, CLI: 350 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
 - Branch staff (`teller`, `manager`): only customers whose home branch is the `branch` column of `data/staff.csv`. A Manager
   decides break-glass requests of Tellers in the same branch, never their own (`breakglass.may_decide`). Compare stays at the
   problem statement's three roles (`store.COMPARED`).
@@ -79,7 +79,7 @@ backend/kavach/
   scanner.py detectors.py   tags from headers and values; text patterns, name words, addresses, doubt()
   masking.py connectors.py store.py auth.py settings.py views.py report.py cli.py
 backend/tests/   test_kavach.py (engine), test_features.py (databases, break-glass, scores, report, CLI),
-                 test_branch.py (Tellers and Managers)
+                 test_branch.py (Tellers and Managers), test_leaks.py (blank cells, errors, weak secrets)
 frontend/art/    iso.mjs (colour isometric kit), machine.mjs (the hero), spots.mjs (one picture per page), build.mjs
 frontend/src/
   desk.tsx       all shared state: badge, database, purpose, question, answer. Pages and the tour use only this
@@ -103,6 +103,8 @@ frontend/src/
 3. Tag x role gives the strategy, then the purpose may only tighten it. For non-Admins REVIEW columns use the suggested tag and
    uncatalogued ones count as PII_HIGH. Admins always see everything.
 4. **Anything computed from a tagged column is redacted** for non-Admins.
+   What is computed from identifying data or free text, at any level, is replaced by NULL before the query runs
+   (`lineage._blank`) and shown as redacted: whether it came back empty or failed would already answer a guess.
 5. SUM/AVG over a plain column of a base table is released only if 5 rows, 5 people in every joined table, and 5 people
    *contributing* stand behind it, and nobody holds over 60% (`_check_query`, `Groups.too_small`). Then rounded to 3 figures.
    COUNT needs 5 rows. Totals inside sub-queries are masked; plain inner counts under 5 are hidden.
@@ -127,7 +129,7 @@ Known names and identifiers are read once per process: restart after a bulk load
 
 | Variable | Default | |
 |---|---|---|
-| `KAVACH_SECRET` | file in `backend/state/` | signs sessions and tokens, encrypts authenticator secrets; keep stable and secret |
+| `KAVACH_SECRET` | file in `backend/state/` | signs sessions and tokens, encrypts authenticator secrets; keep stable and secret; under 16 characters or the example value is refused |
 | `KAVACH_USERS_CSV` | `data/staff.csv` | who works here; the tests use the organisers' `data/users.csv` instead |
 | `KAVACH_BACKENDS` | `sqlite,postgres,mysql` | |
 | `KAVACH_PG_URL` | `postgresql+psycopg://saffron:saffron_local_only@127.0.0.1:55432/saffron_bank` | |

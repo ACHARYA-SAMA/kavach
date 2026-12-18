@@ -32,12 +32,16 @@ TEMP_PASSWORD_HOURS = 12
 def _load_secret() -> bytes:
     env = os.environ.get("KAVACH_SECRET")
     if env:
+        # it signs every session: with a secret anyone can read or guess, anyone can make themselves the Admin
+        if env.startswith("change-me") or len(env) < 16:
+            raise SystemExit("KAVACH_SECRET must be your own random string of 16 characters or more. "
+                             "Make one with: openssl rand -hex 32")
         return env.encode()
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     path = STATE_DIR / "secret.key"
     if not path.exists():
+        path.touch(mode=0o600)
         path.write_text(secrets.token_hex(32))
-        path.chmod(0o600)
     return path.read_text().strip().encode()
 
 

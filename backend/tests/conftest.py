@@ -10,7 +10,7 @@ import pytest
 
 os.environ.setdefault("KAVACH_BACKENDS", "sqlite,postgres,mysql")
 os.environ["KAVACH_STATE_DIR"] = tempfile.mkdtemp(prefix="kavach-test-")
-os.environ["KAVACH_SECRET"] = "test-secret"
+os.environ["KAVACH_SECRET"] = "test-secret-only-for-tests"
 os.environ["KAVACH_USERS_CSV"] = str(Path(__file__).resolve().parents[2] / "data" / "users.csv")
 os.environ.setdefault("KAVACH_STATEMENT_TIMEOUT_MS", "3000")
 

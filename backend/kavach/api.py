@@ -29,6 +29,11 @@ app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http
                    allow_methods=["*"], allow_headers=["*"])
 
 
+# the hash allows the report's one inline handler, print(): it is opened from memory and inherits this policy
+CSP = ("default-src 'self'; script-src 'self' 'unsafe-hashes' 'sha256-Ul1RMxNBbPGH9E+ofhdT7m0RVSwiCXU33cMrTtNPpo8='; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; "
+       "object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'")
+
+
 @app.middleware("http")
 async def no_tokens_in_addresses(request: Request, call_next):
     """Addresses end up in server logs, browser history and Referer headers, so a session token in one is refused,
@@ -36,7 +41,16 @@ async def no_tokens_in_addresses(request: Request, call_next):
     if request.url.path.startswith("/api/") and "token" in request.query_params:
         return JSONResponse({"detail": "Send the session token in the Authorization header, never in the address."},
                             status_code=400)
-    return await call_next(request)
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"      # no other site may put the approve button under its own page
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.path.startswith("/api/"):
+        response.headers.setdefault("Cache-Control", "no-store")
+    if request.url.path not in ("/docs", "/redoc"):      # those two load their viewer from a CDN
+        response.headers["Content-Security-Policy"] = CSP
+    return response
+
 
 _scan_locks: dict[str, threading.Lock] = {}
 _baselines: dict[str, dict[str, Any]] = {}
@@ -184,7 +198,8 @@ def login(body: LoginIn, where: str = Depends(_address)) -> dict[str, Any]:
         raise HTTPException(429, "Too many wrong tries for this username. Wait five minutes and try again.")
     if body.password is not None:
         row = store.password(name) if user and user["role"] != "Admin" else None
-        if not row or not hmac.compare_digest(auth.password_digest(body.password, row["salt"]), row["digest"]):
+        digest = auth.password_digest(body.password, row["salt"] if row else b"nobody")      # same time either way
+        if not row or not hmac.compare_digest(digest, row["digest"]):
             auth.missed(name, where)
             raise HTTPException(401, "That username and temporary password don't match, or the password has run out. "
                                      "Ask the Admin for a new one.")
@@ -299,7 +314,7 @@ def meta() -> dict[str, Any]:
 
 
 @app.get("/api/backends")
-def list_backends(_: dict = Depends(current_user)) -> list[dict[str, Any]]:
+def list_backends(user: dict = Depends(current_user)) -> list[dict[str, Any]]:
     out = []
     for b in connectors.backends().values():
         st = b.status()
@@ -307,6 +322,8 @@ def list_backends(_: dict = Depends(current_user)) -> list[dict[str, Any]]:
             schema = b.schema()
             st.update(tables=len(schema), columns=sum(len(c) for c in schema.values()),
                       scanned=store.has_catalog(b.key))
+        elif user["role"] != "Admin":
+            st["error"] = "This database isn't answering."      # a driver's own text names hosts and accounts
         out.append(st)
     return out
 
@@ -329,8 +346,8 @@ def catalog(backend: str = "sqlite", user: dict = Depends(current_user)) -> list
     _backend(backend)
     _ensure_scanned(backend)
     entries = store.catalog(backend)
-    if user["role"] == "Analyst":
-        for e in entries:      # the examples are partial values, which is more than an Analyst may see
+    if user["role"] != "Admin":
+        for e in entries:      # partial values of any customer: more than an Analyst may see, and beyond everyone else's own
             e["evidence"]["examples"] = []
     return entries
 

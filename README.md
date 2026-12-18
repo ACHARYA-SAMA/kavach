@@ -151,7 +151,7 @@ then `powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -SqliteOnly`. L
 **All three databases, in Docker:**
 
 ```bash
-cp .env.example .env      # then set KAVACH_SECRET to a long random string
+cp .env.example .env      # then set KAVACH_SECRET to the output of: openssl rand -hex 32
 docker compose up -d --build
 ```
 
@@ -247,6 +247,8 @@ What non-Admins can't do, with tests for each (`backend/tests`):
 
 - Run anything but one SELECT on the nine bank tables. Connections are read-only in the database as well.
 - See a computed version of a protected value (`substr`, `CASE`, arithmetic, a union with literals): it is redacted.
+- Learn it from a blank cell or an error either. `CASE WHEN pan_no LIKE 'O%' THEN 1 END` is never computed for them: Kavach
+  replaces it before the database sees it, so a right guess looks exactly like a wrong one.
 - Learn a hidden value by filtering, sorting, grouping, joining on an expression, `LIMIT`, `INTERSECT` or window functions.
   Support may look someone up by a whole value, which is noted in the audit trail.
 - Get anything out of a function Kavach doesn't know: its output is redacted.
@@ -293,7 +295,7 @@ node scripts/run_postman.mjs                    # from the repo root, with the a
 node scripts/shots.mjs out scripts/audit.json   # contrast, names, sizes and overflow on every page
 ```
 
-[CI](.github/workflows/ci.yml) runs 315 tests against live SQLite, PostgreSQL 16 and MySQL 8 on every pull request, builds the
+[CI](.github/workflows/ci.yml) runs 350 tests against live SQLite, PostgreSQL 16 and MySQL 8 on every pull request, builds the
 console, builds the Docker image and runs the Postman collection against it.
 
 | File | Covers |
@@ -301,6 +303,7 @@ console, builds the Docker image and runs the Postman collection against it.
 | [`test_kavach.py`](backend/tests/test_kavach.py) | Scanner, masks, and the attacks: each known way to trick the engine is a test |
 | [`test_features.py`](backend/tests/test_features.py) | The three databases agree, break-glass, scores, report, command line |
 | [`test_hardening.py`](backend/tests/test_hardening.py) | Sign-in, audit trail, Support's assigned customers |
+| [`test_leaks.py`](backend/tests/test_leaks.py) | Answers that leak without being shown: blank cells, errors, system tables, weak secrets |
 | [`test_branch.py`](backend/tests/test_branch.py) | Teller and Manager limits, and who may approve whom |
 
 ## Repo map
