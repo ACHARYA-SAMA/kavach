@@ -26,14 +26,17 @@ export default function RecordCard({ view, row, focus, onClose }: { view: RoleVi
   const [asking, setAsking] = useState<number | null>(null);
   const [reason, setReason] = useState("");
   const [grants, setGrants] = useState<Grant[]>([]);
-  const [shown, setShown] = useState<Record<number, { value: unknown; until: number }>>({});
+  const [shown, setShown] = useState<Record<number, { value: unknown; until: number; id: number }>>({});
   const [error, setError] = useState<string | null>(null);
   const cols = view.columns ?? [];
   const values = view.rows?.[row] ?? [];
   const support = ["Support", "Teller", "Manager"].includes(d.user.role);
 
   const load = useCallback(() => {
-    if (support) api.glass(d.user.username).then((g) => setGrants(g.requests)).catch(() => undefined);
+    if (support) api.glass(d.user.username).then((g) => {
+      setGrants(g.requests);
+      setShown((s) => Object.fromEntries(Object.entries(s).filter(([, v]) => g.requests.some((x) => x.id === v.id && x.status === "approved"))));
+    }).catch(() => undefined);
   }, [support, d.user.username]);
   useEffect(() => { box.current?.showModal(); load(); const t = setInterval(load, 4000); return () => clearInterval(t); }, [load]);
   useEffect(() => {
@@ -57,7 +60,7 @@ export default function RecordCard({ view, row, focus, onClose }: { view: RoleVi
   const reveal = async (i: number, id: number) => {
     try {
       const r = await api.revealGlass(d.user.username, id);
-      setShown((s) => ({ ...s, [i]: { value: r.value, until: r.expires_at } }));
+      setShown((s) => ({ ...s, [i]: { value: r.value, until: r.expires_at, id } }));
       setError(null);
     } catch (e) { setError(message(e)); }
   };

@@ -135,8 +135,8 @@ function Answer({ result }: { result: QueryResult }) {
       </div>
     );
   }
-  if (d.how === "compare") return <><Comic key={result.audit_id} result={result} /><Untouched label={label} /></>;
-  const view = result.views?.[d.user.role] ?? Object.values(result.views ?? {})[0];
+  if (d.how === "compare" && d.user.role === "Admin") return <><Comic key={result.audit_id} result={result} /><Untouched label={label} /></>;
+  const view = result.views?.[d.user.role];     // only the wearer's own view: never fall back to another badge's
   return view ? <Single key={result.audit_id} result={result} view={view} label={label} /> : null;
 }
 

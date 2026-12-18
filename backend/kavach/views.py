@@ -5,6 +5,7 @@ for ad-hoc SQL), and the generated script says so where it falls back."""
 from __future__ import annotations
 
 from .connectors import quote
+from .engine import effective_tag
 from .masking import CLEAR, GENERALIZE, HASH, NULLIFY, PARTIAL, REDACT, SCRUB
 
 
@@ -35,11 +36,8 @@ def expr(d: str, col: str, strategy: str, kind: str | None) -> tuple[str, str | 
         note = "free text cannot be scrubbed inside a view: whole value redacted" if strategy == SCRUB else None
         return f"'[{(kind or 'PII').replace('_NUMBER', '')}]'", note
     if strategy == HASH:
-        if d == "sqlite":
-            return f"'[{kind or 'PII'}]'", "SQLite has no hash function: token replaced by redaction"
-        h = f"md5({_txt(d, c)})" if d == "postgres" else f"SHA2({c}, 256)"
-        return _cat(d, "'tok_'", f"LEFT({h}, 12)" if d != "sqlite" else h), \
-            "unkeyed digest (engine uses keyed HMAC); add pgcrypto/hmac for production"
+        # a view can't hold the engine's key, and an unkeyed digest of a card or PAN is reversed by trying them all
+        return f"'[{kind or 'PII'}]'", "a view has no key for a keyed token: redacted instead"
     if strategy == PARTIAL:
         if kind == "CARD_NUMBER":
             s = _strip(d, c)
@@ -48,15 +46,20 @@ def expr(d: str, col: str, strategy: str, kind: str | None) -> tuple[str, str | 
             return _cat(d, "'XXXX XXXX '", _right(d, _strip(d, c), 4)), None
         if kind == "SSN":
             return _cat(d, "'XXX-XX-'", _right(d, _strip(d, c), 4)), None
-        if kind in ("MONEY", "CREDIT_SCORE"):
-            return f"ROUND({c}, -3)", "rounded to the nearest thousand"
+        if kind in ("MONEY", "CREDIT_SCORE"):      # SQLite reads ROUND(x, -3) as ROUND(x, 0)
+            return (f"ROUND({c} / 1000.0) * 1000" if d == "sqlite" else f"ROUND({c}, -3)"), "rounded to the nearest thousand"
         if kind == "EMAIL":
             at = "instr" if d == "sqlite" else "STRPOS" if d == "postgres" else "LOCATE"
             pos = f"{at}({c}, '@')" if d != "mysql" else f"LOCATE('@', {c})"
             return _cat(d, f"substr({c}, 1, 1)", "'•••'", f"substr({c}, {pos})"), None
         if kind == "DOB":
             return _cat(d, f"substr({_txt(d, c)}, 1, 4)", "'-XX-XX'"), None
-        return _cat(d, "'XXXX'", _right(d, _txt(d, c), 4)), None
+        if kind == "PERSON_NAME":
+            return _cat(d, f"substr({c}, 1, 1)", "'•••'"), None
+        if kind in ("PAN", "PHONE", "PHONE_US", "ACCOUNT_NUMBER"):
+            return _cat(d, "'XXXX'", _right(d, _txt(d, c), 4)), None
+        # the last four letters of a short name, a street or a category give the whole away
+        return f"'[{(kind or 'PII').replace('_NUMBER', '')}]'", None
     if strategy == GENERALIZE:
         if kind == "MONEY":
             return (f"CASE WHEN {c} IS NULL THEN NULL WHEN ABS({c}) < 10000 THEN '< ₹10K' "
@@ -87,8 +90,8 @@ def generate(dialect: str, role: str, schema: dict, catalog: dict, policy: dict)
         items, notes = [], []
         for col, _ in cols:
             entry = catalog.get((table.lower(), col.lower()))
-            tag = entry["tag"] if entry and entry["status"] == "TAGGED" else ""
-            strat = policy.get(tag, {}).get(role, CLEAR) if tag else CLEAR
+            tag = effective_tag(entry, role)     # the engine's rule: under review or never scanned is protected
+            strat = policy.get(tag, {}).get(role, CLEAR if role == "Admin" else REDACT) if tag else CLEAR
             sql, note = expr(dialect, col, strat, entry["detector"] if entry else None)
             items.append(f"  {sql} AS {quote(dialect, col)}")
             if note:

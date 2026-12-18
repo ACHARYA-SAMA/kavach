@@ -34,7 +34,7 @@ export default function App() {
       const users = live.length ? await api.users(live[0].username).catch(() => []) : [];
       setBoot({ users, meta });
       setHere(live);
-      setUser(live.find((u) => u.username === localStorage.getItem("kavach.user")) ?? live[0] ?? null);
+      setUser(live.find((u) => u.username === sessionStorage.getItem("kavach.user")) ?? live[0] ?? null);
     }).catch((e) => setError(message(e)));
   }, []);
   useEffect(start, [start]);
@@ -48,7 +48,7 @@ export default function App() {
     return () => removeEventListener(SIGNED_OUT, out);
   }, []);
 
-  const wear = (u: User) => { localStorage.setItem("kavach.user", u.username); setUser(u); setAdding(false); };
+  const wear = (u: User) => { sessionStorage.setItem("kavach.user", u.username); setUser(u); setAdding(false); };
   const signedIn = async (u: User) => {
     try {
       const users = boot?.users.length ? boot.users : await api.users(u.username);
@@ -65,7 +65,7 @@ export default function App() {
     const rest = here.filter((x) => x.username !== u.username);
     setHere(rest);
     if (rest.length) wear(rest[0]);       // the next person signed in here, usually the Admin, carries on
-    else setUser(null);
+    else { sessionStorage.removeItem("kavach.sql"); setUser(null); }
   };
 
   if (error && !boot) return <Broken what="Can't reach the Kavach server." why={`${error}. Is it running on port 8765?`} retry={start} />;
@@ -123,7 +123,7 @@ function Shell({ here, onAdd }: { here: User[]; onAdd: () => void }) {
         </div>
       </header>
 
-      <main id="page" className={`page page--${d.page}`} key={d.page} tabIndex={-1}>
+      <main id="page" className={`page page--${d.page}`} key={`${d.page}:${d.user.username}`} tabIndex={-1}>
         <PageGuard>
           <Suspense fallback={<Looking what="Fetching that page" />}><Page /></Suspense>
         </PageGuard>

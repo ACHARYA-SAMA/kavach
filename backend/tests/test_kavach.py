@@ -164,7 +164,7 @@ def test_database_stays_intact():
 
 def test_connection_is_read_only_even_without_the_parser():
     b = connectors.get("sqlite")
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match=r"(?i)read.?only"):      # refused by the database itself
         b.run("DELETE FROM branches", 1)
 
 
@@ -406,6 +406,7 @@ def test_spaced_ssn_in_text_is_masked():
 
 def test_support_never_sees_a_stored_customer_name_in_narrations():
     import sqlite3
+
     from kavach import settings
     db = sqlite3.connect(f"file:{settings.SQLITE_PATH}?mode=ro", uri=True)
     stored = {n.lower() for (n,) in db.execute("SELECT cust_nm FROM customers") if " " in n}
@@ -628,6 +629,7 @@ def test_catalog_waits_for_a_running_scan_instead_of_returning_half():
     # CI caught /api/catalog answering while the startup scan was still saving column by column
     import threading
     import time
+
     from kavach import api
     client.get("/api/catalog?backend=sqlite", headers=ADMIN)      # catalog exists, as after the first saved column
     lock = api._scan_locks.setdefault("sqlite", threading.Lock())

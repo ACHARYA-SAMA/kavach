@@ -40,9 +40,14 @@ def _load_secret() -> bytes:
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     path = STATE_DIR / "secret.key"
     if not path.exists():
-        path.touch(mode=0o600)
-        path.write_text(secrets.token_hex(32))
-    return path.read_text().strip().encode()
+        part = path.with_suffix(".part")     # written whole, then renamed: a crash can't leave an empty key behind
+        part.touch(mode=0o600)
+        part.write_text(secrets.token_hex(32))
+        part.replace(path)
+    key = path.read_text().strip()
+    if len(key) < 16:
+        raise SystemExit(f"{path} is empty or too short. Delete it to make a new one (everyone signs in again).")
+    return key.encode()
 
 
 SECRET = _load_secret()

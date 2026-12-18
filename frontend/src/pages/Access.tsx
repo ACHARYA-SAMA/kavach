@@ -4,6 +4,7 @@ import art from "../art/access.svg";
 import { message, useDesk } from "../desk";
 import { Broken, Btn, Empty, Icon, Looking, Notice, Stamp } from "../toon/bits";
 import { Portrait } from "../toon/Portrait";
+import { Qr } from "../toon/Code";
 import { Sheet } from "../toon/shapes";
 import { Stage } from "../toon/Stage";
 
@@ -15,6 +16,25 @@ function Left({ until }: { until: number }) {
   useEffect(() => { const t = setInterval(() => setNow(Date.now() / 1000), 1000); return () => clearInterval(t); }, []);
   const s = Math.max(0, Math.round(until - now));
   return <span className="glass__left"><Icon.clock /> {s ? `${Math.floor(s / 60)}:${String(s % 60).padStart(2, "0")} left` : "time's up"}</span>;
+}
+
+/** The second authenticator entry. Its codes approve staff sign-ins and nothing else, so reading one out never hands
+    over the Admin's own sign-in. */
+function Approvals() {
+  const d = useDesk();
+  const [qr, setQr] = useState<{ link: string; qr: string[] } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const show = async () => { try { setError(null); setQr(await api.approvals(d.user.username)); } catch (e) { setError(message(e)); } };
+  return (
+    <div className="team__approvals">
+      <p className="fine">Read staff the code on a second entry, <b>Kavach approvals</b>, never your sign-in code: a sign-in code would let them sign in as you. Add it once.</p>
+      {qr ? <>
+        <Qr rows={qr.qr} label={`QR code that adds Kavach approvals for ${d.user.username} to an authenticator app`} />
+        <p className="fine"><a href={qr.link}>Open in an authenticator on this device</a> · <button type="button" className="desk__link" onClick={() => setQr(null)}>Hide it</button></p>
+      </> : <Btn onClick={() => void show()}><Icon.key /> Add Kavach approvals to my authenticator</Btn>}
+      {error && <Notice level="block" title="Not done">{error}</Notice>}
+    </div>
+  );
 }
 
 /** Break-glass: Support asks, an Admin decides, the clock runs, the diary remembers. */
@@ -137,7 +157,7 @@ function Team() {
     <div className="team__two">
       <Sheet className="team" label="Temporary passwords">
         <h2>Temporary passwords</h2>
-        <p>For the {staff.map((u) => u.display_name).join(" and ")}. Each lasts {d.meta.temp_password_hours} hours, and every sign-in with it also needs the six digits on your authenticator at that moment. Making a new one, or taking one back, signs that person out at once.</p>
+        <p>For the {staff.map((u) => u.display_name).join(" and ")}. Each lasts {d.meta.temp_password_hours} hours, and every sign-in with it also needs the six digits on your 'Kavach approvals' entry at that moment. Making a new one, or taking one back, signs that person out at once.</p>
         <ul className="team__list">
           {staff.map((u, i) => {
             const live = keys.find((k) => k.username === u.username);
@@ -153,10 +173,11 @@ function Team() {
             );
           })}
         </ul>
+        <Approvals />
         {made && (
           <p className="team__code" aria-live="polite">
             <code key={made.password}>{made.password}</code>
-            <span>for <b>{made.username}</b>. Shown once: hand it over, then read them your authenticator's code when they sign in.</span>
+            <span>for <b>{made.username}</b>. Shown once: hand it over, then read them the code on your 'Kavach approvals' entry when they sign in.</span>
           </p>
         )}
       </Sheet>

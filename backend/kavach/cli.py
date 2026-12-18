@@ -101,7 +101,7 @@ def _verify(db: str, backend: Any, state_dir: Any) -> int:
     if first:
         path.write_text(json.dumps(now), encoding="utf-8")
     base = json.loads(path.read_text(encoding="utf-8"))
-    same = all(base.get(t) == p for t, p in now.items())
+    same = base.keys() == now.keys() and all(base.get(t) == p for t, p in now.items())
     table(["table", "rows", "fingerprint", "seal"],
           [[t, f"{p['rows']:,}", p["digest"], ink("unbroken", "good") if base.get(t) == p else ink("BROKEN", "bad")]
            for t, p in now.items()])

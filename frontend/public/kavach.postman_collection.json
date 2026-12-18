@@ -1,7 +1,7 @@
 {
   "info": {
     "name": "Kavach: smart data masking (BFSI-01)",
-    "description": "Run the folders in order. In folder 1, type the six digits on Arman's authenticator into arman_code, approval_code and approval_code_2 just before each request. `database` can be sqlite, postgres or mysql (cards columns need quotes in PostgreSQL).",
+    "description": "Run the folders in order. In folder 1, type the six digits on Arman's authenticator into arman_code, and those on his 'Kavach approvals' entry (Access page) into approval_code and approval_code_2, just before each request. `database` can be sqlite, postgres or mysql (cards columns need quotes in PostgreSQL).",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -185,7 +185,7 @@
               }
             ],
             "url": "{{base}}/api/login",
-            "description": "Set approval_code to the six digits on Arman's authenticator just before sending.",
+            "description": "Set approval_code to the six digits on Arman's 'Kavach approvals' entry just before sending.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"username\": \"support\",\n  \"password\": \"{{support_password}}\",\n  \"approval\": \"{{approval_code}}\"\n}",
@@ -221,7 +221,7 @@
               }
             ],
             "url": "{{base}}/api/login",
-            "description": "Set approval_code_2 to the six digits on Arman's authenticator just before sending.",
+            "description": "Set approval_code_2 to the six digits on Arman's 'Kavach approvals' entry just before sending.",
             "body": {
               "mode": "raw",
               "raw": "{\n  \"username\": \"analyst\",\n  \"password\": \"{{analyst_password}}\",\n  \"approval\": \"{{approval_code_2}}\"\n}",

@@ -84,6 +84,9 @@ def check(engine: MaskingEngine, user: dict, source: str, sql: str, limit: int, 
                         "columns": [c["name"] for c in view["columns"]] if view else [],
                         "strategies": [c["strategy"] for c in view["columns"]] if view else []})
     live = [r for r in results if r["state"] != "offline"]
+    if not live:
+        return {"match": False, "rules_match": False, "compared": 0, "against": None, "results": results, "diffs": [],
+                "note": "No database is online to compare."}
     base = live[0]
     diffs = []
     for r in live[1:]:

@@ -99,7 +99,7 @@ def partial(value: Any, kind: str | None) -> Any:
         local, _, handle = s.partition("@")
         return f"{local[:2]}{'•' * max(3, min(len(local) - 2, 6))}@{handle}"
     if k == "PERSON_NAME":
-        return " ".join(w[:1] + "•" * max(2, len(w) - 1) for w in s.split())
+        return " ".join(w[:1] + "•••" for w in s.split())      # the same length for every name: lengths narrow it down
     if k == "ADDRESS":
         return re.sub(r"\d", X, s[:6]) + "•" * 6 if s else s
     if k == "DOB":
@@ -109,6 +109,8 @@ def partial(value: Any, kind: str | None) -> Any:
         return s[:3] + X * (len(s) - 3)
     if k in ("MONEY", "CREDIT_SCORE"):
         return _money_mask(value)
+    if k == "IMMIGRATION":
+        return "••••"         # a handful of categories: any part of one names it
     return partial_generic(s)
 
 

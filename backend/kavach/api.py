@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import hmac
 import json
+import logging
 import secrets
 import threading
 import time
 from collections import Counter
+from contextlib import asynccontextmanager
 from typing import Any
 
 import segno
@@ -22,9 +24,16 @@ from .engine import MaskingEngine
 from .masking import STRATEGIES, Masker
 from .store import COMPARED, ROLES, Store
 
+log = logging.getLogger("kavach")
 store = Store()
 engine = MaskingEngine(store, Masker(settings.SECRET))
-app = FastAPI(title="Kavach — Smart Data Masking", version="1.0.0")
+@asynccontextmanager
+async def _lifespan(_app: FastAPI):
+    threading.Thread(target=_warm_up, name="kavach-warm-up", daemon=True).start()
+    yield
+
+
+app = FastAPI(title="Kavach — Smart Data Masking", version="1.0.0", lifespan=_lifespan)
 app.add_middleware(CORSMiddleware, allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
                    allow_methods=["*"], allow_headers=["*"])
 
@@ -69,13 +78,8 @@ def _warm_up() -> None:
             engine.known_names(b, index)
             engine.exit.load(b, index)
             engine.common_words(b, index)
-        except Exception:  # noqa: BLE001 - a backend failing here is reported by /api/backends
-            pass
-
-
-@app.on_event("startup")
-def _start_warm_up() -> None:
-    threading.Thread(target=_warm_up, name="kavach-warm-up", daemon=True).start()
+        except Exception as e:  # noqa: BLE001 - a backend failing here is reported by /api/backends
+            log.warning("warming up %s failed: %s", key, type(e).__name__)    # the type only: a message may quote data
 
 
 # ---------------------------------------------------------------- auth helpers
@@ -101,12 +105,18 @@ def _backend(key: str) -> connectors.Backend:
         raise HTTPException(404, str(e)) from e
 
 
+def _scanned(key: str) -> bool:
+    """Every column in the database has a catalog entry. A scan cut short by a restart leaves some out."""
+    known = store.catalog_index(key)
+    return bool(known) and all((t.lower(), c.lower()) in known for t, cols in _backend(key).schema().items() for c, _ in cols)
+
+
 def _ensure_scanned(key: str) -> None:
     lock = _scan_locks.setdefault(key, threading.Lock())
-    if store.has_catalog(key) and not lock.locked():
+    if not lock.locked() and _scanned(key):
         return
     with lock:      # a scan saves column by column: wait for it rather than read half a catalog
-        if not store.has_catalog(key):
+        if not _scanned(key):
             for ev in scanner.scan(_backend(key)):
                 if ev["type"] == "column":
                     store.save_finding(key, ev["finding"])
@@ -179,11 +189,12 @@ def _signed_in(user: dict, where: str, how: str, event: str, until: float | None
 
 
 def _approved_by(code: str | None) -> str | None:
-    """The Admin whose authenticator shows this code right now. Each code approves one sign-in."""
+    """The Admin whose 'Kavach approvals' entry shows this code right now. Each code approves one sign-in. The Admin's
+    sign-in code never approves anything: it is never read out to anyone."""
     for name, u in auth.users().items():
         row = store.totp(name) if code and u["role"] == "Admin" else None
         secret = auth.unseal(row["secret"]) if row and row["via"] == "invite" else None
-        step = auth.matching_step(secret, code) if secret else None
+        step = auth.matching_step(auth.approval_secret(secret), code) if secret else None
         if step is not None and store.approval_step(name, step):
             return name
     return None
@@ -192,7 +203,8 @@ def _approved_by(code: str | None) -> str | None:
 @app.post("/api/login")
 def login(body: LoginIn, where: str = Depends(_address)) -> dict[str, Any]:
     """Admins: username and the code on their authenticator. Everyone else: username, the temporary password an Admin
-    made for them, and the code on that Admin's authenticator now, so every such sign-in is approved as it happens.
+    made for them, and the code on that Admin's 'Kavach approvals' entry now, so every such sign-in is approved as it
+    happens.
     A username alone never signs anyone in."""
     name, user = body.username, auth.users().get(body.username)
     if auth.locked(name, where):
@@ -208,7 +220,7 @@ def login(body: LoginIn, where: str = Depends(_address)) -> dict[str, Any]:
         if not approver:
             auth.missed(name, where)
             raise HTTPException(401, "The approval code didn't work. Ask the Admin for the six digits showing on their "
-                                     "authenticator right now.")
+                                     "'Kavach approvals' entry right now.")
         return _signed_in(user, where, f"pw-{row['gen']}", f"signed in with a temporary password, approved by {approver}",
                           until=row["expires_at"])
     if body.code:
@@ -266,6 +278,20 @@ def totp_confirm(body: ConfirmIn, where: str = Depends(_address)) -> dict[str, A
     _setup_allowed(body, where, use=True)
     store.totp_activate(body.username, step)
     return _signed_in(auth.users()[body.username], where, "totp", "set up an authenticator and signed in")
+
+
+@app.get("/api/totp/approvals")
+def approvals_qr(user: dict = Depends(admin_user)) -> dict[str, Any]:
+    """The QR code for the second authenticator entry, 'Kavach approvals', whose codes approve staff sign-ins and
+    nothing else. Made from the Admin's own secret, so it needs no new setup."""
+    row = store.totp(user["username"])
+    secret = auth.unseal(row["secret"]) if row and row["via"] == "invite" and row["secret"] else None
+    if not secret:
+        raise HTTPException(409, "Set up your authenticator first.")
+    link = auth.link(user["username"], auth.approval_secret(secret), f"{auth.ISSUER} approvals")
+    qr = segno.make(link, error="m", micro=False)
+    return {"username": user["username"], "link": link,
+            "qr": ["".join("1" if c & 1 else "0" for c in row) for row in qr.matrix]}
 
 
 @app.get("/api/passwords")
@@ -504,7 +530,7 @@ def assign_open_cases(body: StaffIn, user: dict = Depends(admin_user)) -> dict[s
     b = next((x for x in connectors.backends().values() if x.status()["online"]), None)
     if b is None:
         raise HTTPException(503, "No database is running to read the cases from.")
-    cases = [str(r[0]) for r in b.run(f"SELECT {scope.CASE_ID} FROM {scope.CASES} WHERE {scope.CASE_STATUS} IN "
+    cases = [str(r[0]) for r in b.run(f"SELECT {scope.CASE_ID} FROM {scope.CASES} WHERE {scope.CASE_STATUS} IN "  # nosec B608  # names are module constants
                                       f"({', '.join(repr(x) for x in scope.OPEN)})", 100_000)[1]]
     have = {a["ticket_id"] for a in store.assignments(who["username"])}
     new = [c for c in cases if c not in have]
@@ -588,11 +614,13 @@ def integrity(backend: str = "sqlite", _: dict = Depends(current_user)) -> dict[
     t0 = time.perf_counter()
     prints = {t: b.fingerprint(t) for t in b.schema()}
     base = _baselines.setdefault(backend, {"taken_at": time.time(), "tables": prints})
-    tables = [{**p, "baseline": base["tables"][t]["digest"],
-               "intact": p["digest"] == base["tables"][t]["digest"] and p["rows"] == base["tables"][t]["rows"]}
+    then = base["tables"]
+    tables = [{**p, "baseline": then[t]["digest"] if t in then else None,
+               "intact": t in then and p["digest"] == then[t]["digest"] and p["rows"] == then[t]["rows"]}
               for t, p in prints.items()]
-    return {"backend": backend, "baseline_at": base["taken_at"], "checked_at": time.time(),
-            "elapsed_ms": round((time.perf_counter() - t0) * 1000), "intact": all(t["intact"] for t in tables),
+    gone = sorted(set(then) - set(prints))          # a dropped table breaks the seal too
+    return {"backend": backend, "baseline_at": base["taken_at"], "checked_at": time.time(), "missing": gone,
+            "elapsed_ms": round((time.perf_counter() - t0) * 1000), "intact": not gone and all(t["intact"] for t in tables),
             "rows": sum(t["rows"] for t in tables), "tables": tables}
 
 

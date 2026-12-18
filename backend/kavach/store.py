@@ -195,7 +195,7 @@ class Store:
         self.reset_policy()
         with self._lock:
             for table in ("audit", "breakglass"):
-                self._db.execute(f"DELETE FROM {table}")
+                self._db.execute(f"DELETE FROM {table}")  # nosec B608  # table name from a fixed tuple
             self._db.execute("DELETE FROM sqlite_sequence")
             self._db.execute("DELETE FROM catalog WHERE overridden=1")
             self._db.commit()
@@ -271,7 +271,7 @@ class Store:
     # ------------------------------------------------------------ rows written before scrubbing
     def older_rows(self) -> dict[str, int]:
         with self._lock:
-            return {t: self._db.execute(f"SELECT COUNT(*) FROM {t} WHERE scrubbed=0").fetchone()[0]
+            return {t: self._db.execute(f"SELECT COUNT(*) FROM {t} WHERE scrubbed=0").fetchone()[0]  # nosec B608  # table name from a fixed tuple
                     for t in ("audit", "breakglass")}
 
     def clean_older(self, scrub) -> dict[str, int]:

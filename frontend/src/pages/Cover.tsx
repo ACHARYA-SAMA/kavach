@@ -165,7 +165,7 @@ function Desk({ meta, onSignedIn, staffFirst }: { meta: Meta; onSignedIn: (u: Us
     code: ["Show your badge", "Admins: your username and the six digits your authenticator shows right now."],
     setup: ["Set up your authenticator", "For Admins. You need the one-time setup code that kavach enroll printed."],
     scan: ["Scan this with your phone", "Then type the six digits it shows, to prove it worked."],
-    password: ["Sign in with a temporary password", `The Admin made it for you; it lasts ${meta.temp_password_hours} hours. They approve each sign-in with the six digits on their authenticator.`],
+    password: ["Sign in with a temporary password", `The Admin made it for you; it lasts ${meta.temp_password_hours} hours. They approve each sign-in with the six digits on their 'Kavach approvals' entry.`],
   }[step];
   return (
     <form className="desk" onSubmit={submit} data-step={step}>
@@ -210,9 +210,9 @@ function Desk({ meta, onSignedIn, staffFirst }: { meta: Meta; onSignedIn: (u: Us
         </div>
       )}
       {step !== "setup" && (
-        <div className="field"><span>{step === "password" ? "Approval code from the Admin's authenticator" : "Code from your authenticator"}</span>
+        <div className="field"><span>{step === "password" ? "Approval code from the Admin's 'Kavach approvals' entry" : "Code from your authenticator"}</span>
           <span className="desk__code"><CodeBoxes value={code} onChange={setCode} state={state} autoFocus={step === "scan"}
-            label={step === "password" ? "Six-digit approval code from the Admin's authenticator" : undefined} /><Countdown /></span>
+            label={step === "password" ? "Six-digit approval code from the Admin's 'Kavach approvals' entry" : undefined} /><Countdown /></span>
         </div>
       )}
       {error && <Notice level="block" title={step === "setup" ? "Can't set that up" : "Not signed in"}>{error}</Notice>}

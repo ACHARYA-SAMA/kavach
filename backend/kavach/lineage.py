@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, replace
 
 import sqlglot
 from sqlglot import exp
-from sqlglot.errors import ParseError, SqlglotError
+from sqlglot.errors import SqlglotError
 from sqlglot.optimizer.qualify import qualify
 from sqlglot.optimizer.scope import Scope, build_scope
 from sqlglot.schema import MappingSchema
@@ -477,7 +477,23 @@ def _blank(ran: exp.Expression, analysed: exp.Expression, root: Scope, hides: Ca
     return ran
 
 
-def _check_query(original: exp.Select, schema: dict[str, list[tuple[str, str]]], person_keys: dict[str, str],
+PersonKey = str | tuple[str, str, str, str]     # a column, or (column, table, its column, owner column) to look the owner up
+
+
+def whose(t: exp.Table, key: PersonKey) -> exp.Expression:
+    """Who a row of t belongs to. A row keyed by account number belongs to the account's owner, not the account:
+    one customer's five accounts are one person."""
+    name = t.args["alias"].this if t.args.get("alias") else t.this
+    if isinstance(key, str):
+        return exp.Column(this=exp.to_identifier(key, quoted=True), table=name.copy())
+    col, via, via_col, owner = key
+    mine = exp.Column(this=exp.to_identifier(col, quoted=True), table=name.copy())
+    return exp.select(exp.column(owner, table="kavach_owner", quoted=True)).from_(
+        exp.Table(this=exp.to_identifier(via), alias=exp.TableAlias(this=exp.to_identifier("kavach_owner")))).where(
+        exp.column(via_col, table="kavach_owner", quoted=True).eq(mine)).subquery()
+
+
+def _check_query(original: exp.Select, schema: dict[str, list[tuple[str, str]]], person_keys: dict[str, PersonKey],
                  ) -> tuple[list[exp.Expression], list[list[int]], exp.Expression | None]:
     """For every plain SUM/AVG column: who contributes to it, and how much does the largest contributor hold?
 
@@ -515,8 +531,7 @@ def _check_query(original: exp.Select, schema: dict[str, list[tuple[str, str]]],
             if key is None:
                 mine.append(-1)      # can't tell whose money it is: never released
                 continue
-            name = t.args["alias"].this if t.args.get("alias") else t.this
-            who = exp.Column(this=exp.to_identifier(key, quoted=True), table=name.copy())
+            who = whose(t, key)
             totals.setdefault(c.sql(), (c, who))
             mine.append(list(totals).index(c.sql()))
         needs.append(mine)
@@ -543,7 +558,7 @@ def _check_query(original: exp.Select, schema: dict[str, list[tuple[str, str]]],
 
 
 def analyze(sql: str, dialect: str, schema: dict[str, list[tuple[str, str]]],
-            person_keys: dict[str, str] | None = None,
+            person_keys: dict[str, PersonKey] | None = None,
             hides: Callable[[str, str], bool] | None = None) -> Analysis:
     """person_keys maps a table to the column that says whose row it is (customer, else account). hides says which
     columns this person may not see: nothing computed from them is sent to the database."""
@@ -555,8 +570,8 @@ def analyze(sql: str, dialect: str, schema: dict[str, list[tuple[str, str]]],
     t0 = time.perf_counter()
     try:
         statements = [s for s in sqlglot.parse(text, read=d) if s is not None]
-    except ParseError as e:
-        raise QueryRejected("PARSE_ERROR", str(e).splitlines()[0]) from e
+    except SqlglotError as e:          # an unfinished quote fails in the tokenizer, before the parser
+        raise QueryRejected("PARSE_ERROR", str(e).splitlines()[0] if str(e) else "The query couldn't be read.") from e
     if len(statements) != 1:
         raise QueryRejected("MULTI_STATEMENT", "Send one statement at a time.")
     original = statements[0]
@@ -622,9 +637,7 @@ def analyze(sql: str, dialect: str, schema: dict[str, list[tuple[str, str]]],
         for t in ran.find_all(exp.Table):
             key = (person_keys or {}).get(t.name.lower())
             if key and t.parent_select is ran and t.name.lower() not in ctes:
-                name = t.args["alias"].this if t.args.get("alias") else t.this
-                col = exp.Column(this=exp.to_identifier(key, quoted=True), table=name.copy())
-                counts.append(exp.Count(this=exp.Distinct(expressions=[col])))
+                counts.append(exp.Count(this=exp.Distinct(expressions=[whose(t, key)])))
         keys, needs, check_tree = _check_query(ran, schema, person_keys or {})
         for o, need in zip(outputs, needs):
             o.stats = need

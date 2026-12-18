@@ -94,7 +94,7 @@ def test_dialect_attacks_never_show_a_card(h, backend, sql):
 
 @pytest.mark.parametrize("backend", OTHERS)
 def test_connections_are_read_only_without_the_parser(backend):
-    with pytest.raises(Exception):
+    with pytest.raises(Exception, match=r"(?i)read.?only"):      # refused by the database itself
         connectors.get(backend).run("DELETE FROM branches", 1)
     assert connectors.get(backend).run("SELECT COUNT(*) FROM branches", 1)[1][0][0] == 60
 

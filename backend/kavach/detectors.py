@@ -6,8 +6,8 @@ one definition of what each kind of PII looks like.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass
-from typing import Callable, Iterable, Iterator
 
 # ---------------------------------------------------------------- sensitivity tags
 PII_HIGH = "PII_HIGH"                      # government / payment identifiers
@@ -106,7 +106,7 @@ DETECTORS: dict[str, Detector] = {d.key: d for d in [
     Detector("CARD_NUMBER", "Payment card number (Luhn-valid)", PII_HIGH, 0.98, _card),
     Detector("AADHAAR", "Aadhaar number", PII_HIGH, 0.9,
              _rx(r"[2-9]\d{3}[ -]?\d{4}[ -]?\d{4}|[xX*]{4}[ -]?[xX*]{4}[ -]?\d{4}")),
-    Detector("PAN", "Indian PAN", PII_HIGH, 0.97, _rx(r"[A-Z]{3}[PCHFATBLJG][A-Z]\d{4}[A-Z]")),
+    Detector("PAN", "Indian PAN", PII_HIGH, 0.97, _rx(r"[A-Z]{3}[PCHFATBLJG][A-Z]\d{4}[A-Z]", re.I)),
     Detector("SSN", "US Social Security Number", PII_HIGH, 0.95, _rx(r"(?!000|666)\d{3}[- ]?(?!00)\d{2}[- ]?(?!0000)\d{4}")),
     Detector("ACCOUNT_NUMBER", "Bank account number", PII_HIGH, 0.45, _rx(r"\d{9,18}")),
     Detector("PHONE", "Phone number (IN)", PII_MEDIUM, 0.9, _in_phone),
@@ -185,7 +185,6 @@ NAME_HINTS: list[tuple[str, str]] = [
     (r"(bal|balance|amount|amt|limit|income|salary|outstanding|sanction|bal_after)($|_)|_inr$", "MONEY"),
 ]
 _NAME_HINTS_RX = [(re.compile(p), k) for p, k in NAME_HINTS]
-NOT_PERSON = re.compile(r"branch|employer|merchant|bank|product|company|org", re.I)
 
 
 def name_hint(column: str) -> str | None:
@@ -226,13 +225,13 @@ _TEXT_PATTERNS: list[tuple[str, re.Pattern[str]]] = [
     ("EMAIL", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
     ("UPI_ID", re.compile(r"(?<![\w.])[\w.\-]{2,}@[a-zA-Z]{3,}\b")),
     ("SSN", re.compile(r"(?<!\d)(?<!\d[ -])(?!000|666)\d{3}([- ])\d{2}\1\d{4}(?![ -]?\d)")),
-    ("PAN", re.compile(r"\b[A-Z]{3}[PCHFATBLJG][A-Z]\d{4}[A-Z]\b")),
+    ("PAN", re.compile(r"\b[A-Z]{3}[PCHFATBLJG][A-Z]\d{4}[A-Z]\b", re.I)),     # typed in lower case too
     ("CARD_NUMBER", re.compile(r"(?<!\d)\d(?:[ -]?\d){12,18}(?!\d)")),
     ("AADHAAR", re.compile(r"(?<!\d)[2-9]\d{3}[ -]\d{4}[ -]\d{4}(?!\d)|(?<![\w*])[xX*]{4}[ -][xX*]{4}[ -]\d{4}(?!\d)")),
     ("PHONE_US", re.compile(r"\+1[\s.-]?\(?\d{3}\)?[\s.-]?\d{3}[\s.-]\d{4}")),
     ("PHONE", re.compile(r"(?<![\d+])(?:\+91[\s-]?|91[\s-]|0)?[6-9]\d{4}[\s-]?\d{5}(?!\d)")),
     ("DOB", re.compile(r"(?i)\b(?:dob|d\.o\.b\.?|date of birth|born on|birth date)[\s:.-]*"
-                       r"(\d{1,2}[\s/.-](?:" + _MONTHS + r"|\d{1,2})[\s/.-]\d{2,4})")),
+                       r"(\d{1,2}[\s/.-](?:" + _MONTHS + r"|\d{1,2})[\s/.-]\d{2,4}|\d{4}[\s/.-]\d{1,2}[\s/.-]\d{1,2})")),
     ("MONEY", re.compile(r"(?i)(?:rs\.?|inr|₹)\s?\d[\d,]*(?:\.\d+)?(?:/-)?|\b\d[\d,]{2,}(?:\.\d+)?/-")),
     ("ACCOUNT_NUMBER", re.compile(r"(?<![\d\w])\d{9,18}(?![\d\w])")),
 ]
@@ -242,6 +241,7 @@ _NAME_CUE = re.compile(
 _SIGNOFF_NAME = re.compile(
     r"(?im)^(?:regards|thanks(?: (?:&|and) regards)?|thank you|warm regards|best regards|sincerely|"
     r"dhanyavaad|shukriya)[,.!]?\s*\n+\s*-?\s*((?:[A-Z][a-z]+)(?:\s+[A-Z][a-z]+){0,2})\s*$")
+_AS_ROLE_NAME = re.compile(r"\b([A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})\s+as\s+(?:the\s+|a\s+)?(?:nominee|joint holder|guarantor)\b")
 _JSON_NAME = re.compile(r'"(?:\w*_)?(?:name|nm|naam)"\s*:\s*"([^"]{2,60})"', re.I)
 _NAME_STOP = {"Called", "Verified", "Card", "Customer", "Team", "Hi", "Id", "The", "Pls", "Please", "Wants", "Ne",
               "Has", "Is", "Was", "Asked", "Said", "Not", "No", "Care", "Support", "Shared"}
@@ -327,7 +327,7 @@ def find_entities(text: str, names: frozenset[str] = frozenset()) -> list[Entity
     if names:
         for s, e in _known_names(text, names):
             claim(s, e, "PERSON_NAME")
-    for rx in (_SIGNOFF_NAME, _JSON_NAME):
+    for rx in (_SIGNOFF_NAME, _JSON_NAME, _AS_ROLE_NAME):
         for m in rx.finditer(text):
             if not _ORG_WORDS.search(m.group(1)) and m.group(1).split()[0] not in _NAME_STOP:
                 claim(m.start(1), m.end(1), "PERSON_NAME")

@@ -36,7 +36,7 @@ export default function Rules() {
 
   return (
     <>
-      <Stage title="Who sees what" art={art} actions={admin ? <Btn onClick={async () => { await api.resetPolicy(d.user.username); setChanged(null); await load(); }}>Restore the default rules</Btn> : undefined}>
+      <Stage title="Who sees what" art={art} actions={admin ? <Btn onClick={async () => { try { await api.resetPolicy(d.user.username); setChanged(null); setError(null); await load(); } catch (e) { setError(message(e)); } }}>Restore the default rules</Btn> : undefined}>
         One rule for each kind of data and each badge. A change works from the very next question, on every database, and no stored value is touched.
       </Stage>
       <div className="body">
@@ -46,7 +46,7 @@ export default function Rules() {
         <div className="board" role="table" aria-label="Masking rules">
           <div className="board__row board__row--head" role="row">
             <span role="columnheader"><span className="sr-only">Kind of data</span></span>
-            {ROLES.map((r) => <span key={r} role="columnheader" data-role={r} className="board__role"><Portrait user={d.users.find((u) => u.role === r)!} size={56} /><span><b>{r}</b>{ROLE_INFO[r].sees}</span></span>)}
+            {ROLES.map((r) => <span key={r} role="columnheader" data-role={r} className="board__role">{(() => { const who = d.users.find((u) => u.role === r); return who && <Portrait user={who} size={56} />; })()}<span><b>{r}</b>{ROLE_INFO[r].sees}</span></span>)}
           </div>
           {TAGS.map((t) => (
             <div key={t} className="board__row" role="row">
@@ -107,7 +107,10 @@ function Export() {
       <div className="export__head">
         <div><h2>Take the rules into the database too</h2><p className="fine">A second layer for the database team: one masked view per table. Views can't trace queries or scrub free text, so use them alongside Kavach.</p></div>
         <Seg label="Badge" value={role} onChange={setRole} options={ROLES.map((r) => ({ key: r, text: r }))} />
-        <Btn onClick={async () => { await navigator.clipboard.writeText(ddl); setCopied(true); setTimeout(() => setCopied(false), 1500); }}><Icon.copy /> {copied ? "Copied" : "Copy SQL"}</Btn>
+        <Btn onClick={async () => {
+          try { await navigator.clipboard.writeText(ddl); setCopied(true); setTimeout(() => setCopied(false), 1500); }
+          catch { const pre = document.querySelector(".export pre"); if (pre) getSelection()?.selectAllChildren(pre); }
+        }}><Icon.copy /> {copied ? "Copied" : "Copy SQL"}</Btn>
       </div>
       {error ? <Notice level="warn" title="Can't write the views">{error}</Notice> : <pre tabIndex={0}>{ddl}</pre>}
     </Sheet>

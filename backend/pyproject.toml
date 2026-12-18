@@ -20,6 +20,25 @@ kavach = "kavach.cli:main"
 [project.optional-dependencies]
 dev = ["pytest>=8", "httpx>=0.27"]
 
+[tool.ruff]
+line-length = 130
+target-version = "py311"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "S", "I", "UP", "SIM"]   # bugs, security, imports, modern syntax
+ignore = [
+  "B008",    # FastAPI's Depends(...) in a default is how FastAPI declares dependencies
+  "B023",    # the lambdas flagged are called inside the same loop turn
+  "B905",    # zip() pairs lists that are equal in length by construction
+  "E501",    # a few long lines hold one SQL fragment or one message each; splitting them hurts reading
+  "E731",    # small named lambdas in tables of rules
+  "SIM905",  # word lists are kept as one readable block of text
+  "S608",    # SQL is built only from names quoted by connectors.quote(); every value is a bound parameter
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S105", "S106", "S311", "S603"]   # asserts, made-up passwords and subprocesses are what tests do
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 

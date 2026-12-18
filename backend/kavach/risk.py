@@ -39,7 +39,7 @@ class Reidentification:
         raw_key = (backend.key, table, cols)
         if raw_key not in self._raw:
             q = ", ".join(quote(backend.key, c) for c in cols)
-            self._raw[raw_key] = backend.run(f"SELECT {q} FROM {quote(backend.key, table)}", 1_000_000)[1]
+            self._raw[raw_key] = backend.run(f"SELECT {q} FROM {quote(backend.key, table)}", 1_000_000)[1]  # nosec B608  # names pass through quote()
         crowd_key = (*raw_key, tuple(p.strategy for _, p, _ in used))
         if crowd_key not in self._crowd:
             self._crowd[crowd_key] = Counter(tuple(str(show(v, p)) for v, (_, p, _) in zip(r, used))
