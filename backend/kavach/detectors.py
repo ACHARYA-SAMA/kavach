@@ -286,13 +286,14 @@ def _known_names(text: str, names: frozenset[str]) -> Iterator[tuple[int, int]]:
     run: list[re.Match[str]] = []
     for w in [*_WORD.finditer(text), None]:
         part = w and (w.group().lower() in names or re.fullmatch("[A-Z]", w.group()))
-        if part and (not run or re.fullmatch(r"\.? ", text[run[-1].end():w.start()])):
+        if part and (not run or re.fullmatch(r"\.?[ \t]+", text[run[-1].end():w.start()])):
             run.append(w)
             continue
         if any(len(r.group()) > 1 for r in run):
             s, e = run[0].start(), run[-1].end()
             lead = _NAME_LEAD.search(text[:s])
-            alone = lead and "\n" in lead.group() and re.match(r"\s*(\n|$)", text[e:])
+            # "alone" tolerates punctuation and emoji after a sign-off name ("- Harish!!!", "Amit 😡")
+            alone = lead and "\n" in lead.group() and re.match(r"[^\w\n]*(\n|$)", text[e:])
             if len(run) > 1 or alone or lead and "\n" not in lead.group():
                 yield s, e
         run = [w] if w and part else []

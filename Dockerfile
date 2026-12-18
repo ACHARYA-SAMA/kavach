@@ -2,7 +2,7 @@
 
 # ---------------------------------------------------------------- console (Vite + React)
 # shortcut: major-version tag; pin to a digest in CI for reproducible builds
-FROM node:22-alpine AS web
+FROM --platform=$BUILDPLATFORM node:22-alpine AS web
 WORKDIR /web
 RUN --mount=type=bind,source=frontend/package.json,target=package.json \
     --mount=type=bind,source=frontend/package-lock.json,target=package-lock.json \
@@ -15,10 +15,10 @@ RUN npm run build
 FROM python:3.12.12-slim AS deps
 WORKDIR /build
 RUN python -m venv /venv
-ENV PATH=/venv/bin:$PATH
-COPY backend/pyproject.toml ./
+ENV PATH=/venv/bin:$PATH PIP_DEFAULT_TIMEOUT=120 PIP_RETRIES=10
+COPY backend/pyproject.toml backend/constraints.txt ./
 COPY backend/kavach ./kavach
-RUN --mount=type=cache,target=/root/.cache/pip pip install .
+RUN --mount=type=cache,target=/root/.cache/pip pip install -c constraints.txt .
 
 # ---------------------------------------------------------------- runtime
 FROM python:3.12.12-slim AS runtime

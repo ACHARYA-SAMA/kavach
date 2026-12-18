@@ -388,6 +388,10 @@ def test_totals_over_many_people_are_released():
     ("UPI/CR/528016298347/AGNES D'SOUZA/9999971074@tulsiupi/rent", "AGNES D'SOUZA"),
     ("pls block it asap\n- Krupa", "Krupa"),
     ("account kholna hai, mummy ka naam lalit yadav daal do", "lalit yadav"),
+    # red team, live server: a sign-off name with punctuation or emoji after it, and a double space inside a name
+    ("pls reverse\n- Krupa!!!", "Krupa"),
+    ("koi dusra number do\nKrupa 😡", "Krupa"),
+    ("name Lalit  Yadav", "Lalit  Yadav"),
 ])
 def test_known_names_are_found_in_any_case(text, name):
     from kavach.detectors import name_words
@@ -618,3 +622,18 @@ def test_doubtful_scrubbing_says_so():
     assert doubt("pls block my card 4012-XXXX-XXXX-8679") is None
     score, why = doubt("ref 99887766 and my name is blorp")
     assert score == 0.6 and "long number" in why and "name cue" in why
+
+
+def test_catalog_waits_for_a_running_scan_instead_of_returning_half():
+    # CI caught /api/catalog answering while the startup scan was still saving column by column
+    import threading
+    import time
+    from kavach import api
+    client.get("/api/catalog?backend=sqlite", headers=ADMIN)      # catalog exists, as after the first saved column
+    lock = api._scan_locks.setdefault("sqlite", threading.Lock())
+    lock.acquire()
+    threading.Timer(0.5, lock.release).start()
+    t0 = time.monotonic()
+    cat = client.get("/api/catalog?backend=sqlite", headers=ADMIN).json()
+    assert time.monotonic() - t0 >= 0.4
+    assert any(c["column"] == "col_7" and c["tag"] == "PII_HIGH" for c in cat)
