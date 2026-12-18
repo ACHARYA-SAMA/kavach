@@ -25,12 +25,14 @@ Done and checked on the Windows laptop:
   Motion across every page, all of it off under reduced motion (`styles/motion.css`).
 - Docker image builds (388 MB, non-root) and the full compose stack runs; parity holds inside it.
 - Console redesigned as "the Masking Machine" (the owner rejected a graph-paper, handwriting version as AI slop); before and
-  after images in `docs/screenshots/`. Judge-walkthrough findings fixed. The hands-free tour was removed with demo mode.
+  after images in `docs/screenshots/`. Judge-walkthrough findings fixed. The 90-second tour (`Tour.tsx`) runs
+  with only the Admin signed in: it shows the other roles through Compare.
 - Postman collection (29 requests, 51 checks; the sign-in folder needs codes by hand), load test, accessibility audit script, CI workflow.
 
 Not done:
 - HTTPS, and PostgreSQL/MySQL in the cloud (both deliberately skipped).
-- **Independent red-team pass on the final engine.** Three earlier reviews are fixed and tested; the last one could not run.
+- Red-team on PostgreSQL and MySQL: the 18 December passes on the engine and on sign-in ran on SQLite only. What they found
+  (names before emoji, locking the Admin out) is fixed and tested.
 
 ## Commands
 
@@ -59,7 +61,7 @@ Docker runs inside WSL (Ubuntu-22.04, as root). WSL stops when idle and the data
 ```
 backend/kavach/
   api.py         routes, startup thread (scan, seals, known names and identifiers), static console; refuses ?token=
-  auth.py        sessions, TOTP codes, setup codes, encrypted secrets, temporary passwords (scrypt), wrong-try lockout
+  auth.py        sessions, TOTP codes, setup codes, encrypted secrets, temporary passwords (scrypt), wrong-try lockout per address
   trail.py       what the audit trail may keep: query shape with ? for values, fixed messages, record fingerprints
   scope.py       every bank table cut down to the Support user's assigned customers
   lineage.py     parse, refuse, trace every output column, list everything a column steers (_column_uses), build the
@@ -75,7 +77,8 @@ backend/kavach/
 backend/tests/   test_kavach.py (engine), test_features.py (databases, break-glass, scores, report, CLI)
 frontend/art/    iso.mjs (colour isometric kit), machine.mjs (the hero), spots.mjs (one picture per page), build.mjs
 frontend/src/
-  desk.tsx       all shared state: badge, database, purpose, question, answer. Pages use only this
+  desk.tsx       all shared state: badge, database, purpose, question, answer. Pages and the tour use only this
+  Tour.tsx       the 90-second tour, Admin only; every stop calls the same actions a person would
   toon/          Value.tsx (how each mask is drawn and read aloud), Dhaal.tsx (mascot, six moods), Portrait.tsx (people),
                  shapes.tsx (Sheet, Pipe, Wave), Stage.tsx (coloured page top), bits.tsx (buttons, chips, notices),
                  Cloth.tsx (WebGL2 cloth over the front door, tears, falls), Code.tsx (six code boxes, countdown, QR)

@@ -338,7 +338,6 @@
 }
 @media (max-width: 820px) {
   .ask, .catalog, .audit, .proof__two { grid-template-columns: minmax(0, 1fr); }
-  .ask__side { order: -1; }
   .ask__side > img { display: none; }
   .rows { margin-left: 0; }
   .comic__strip { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 18px; }

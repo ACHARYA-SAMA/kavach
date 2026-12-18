@@ -46,6 +46,13 @@ A username alone never gets anyone in, and there is no demo mode.
 The front page starts under a cloth printed with masked values. Grab it and pull: it stretches, tears and falls. Or press
 **Let it drop**, or any key. Behind it is the sign-in desk.
 
+**Before the judges arrive:** sign Arman in on the demo laptop, and scan his QR code on a second phone while it is on screen: one
+lost phone otherwise locks everyone out. Sign Support and the Analyst in too if you want steps 3, 4 and 6, and press *Give Support
+every open case*. Keep a recording of the demo on the laptop.
+
+**Only have 90 seconds, or no phone at hand?** As Arman, press **Show me around** (or *Take the tour* at the bottom of any page).
+It needs only the Admin signed in, because *Compare three badges* masks one real answer for every role. It runs offline.
+
 1. As **Arman** (Admin), under *See the masking*, choose *One customer, every identifier*. Everything shows. (A few Aadhaar
    numbers say "stored like this": the bank's own records hold them cut short.)
 2. **Compare three badges**: one record as a comic strip, as the Admin, Support and an Analyst would see it. Arrow keys turn to

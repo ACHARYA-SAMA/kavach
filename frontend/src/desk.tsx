@@ -45,6 +45,8 @@ interface Desk {
   run: (over?: { how?: How; text?: string; as?: User }) => Promise<void>;
   play: (scenario: string, how?: How) => Promise<void>;
   refreshBackends: () => void;
+  touring: boolean;
+  setTouring: (on: boolean) => void;
 }
 
 const Ctx = createContext<Desk | null>(null);
@@ -85,6 +87,7 @@ export function DeskProvider({ users, meta, user, onWear, onSignOut, children }:
   const [result, setResult] = useState<QueryResult | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [touring, setTouring] = useState(false);
   const turn = useRef(0);
   const admin = useMemo(() => users.find((u) => u.role === "Admin")!, [users]);
 
@@ -123,7 +126,7 @@ export function DeskProvider({ users, meta, user, onWear, onSignOut, children }:
   };
 
   const desk: Desk = {
-    users, user, admin, meta, page, backends, backend, schema, sql, scenario, limit, setLimit, how, result, running, error, refreshBackends,
+    users, user, admin, meta, page, backends, backend, schema, sql, scenario, limit, setLimit, how, result, running, error, refreshBackends, touring, setTouring,
     purpose: purposes[user.role],
     wear: async (u, from) => {
       flood(from, () => onWear(u));

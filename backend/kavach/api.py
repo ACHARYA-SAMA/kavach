@@ -153,8 +153,12 @@ def list_users(_: dict = Depends(current_user)) -> list[dict[str, str]]:
     return list(auth.users().values())
 
 
-def _signed_in(user: dict, how: str, event: str, until: float | None = None) -> dict[str, Any]:
-    auth.forgive(user["username"])
+def _address(request: Request) -> str:
+    return request.client.host if request.client else ""
+
+
+def _signed_in(user: dict, where: str, how: str, event: str, until: float | None = None) -> dict[str, Any]:
+    auth.forgive(user["username"], where)
     store.log(username=user["username"], role=user["role"], backend="-", event=event, outcome="SIGNED_IN", mode="sign-in")
     return {"token": auth.issue(user["username"], how, until), "user": user}
 
@@ -171,60 +175,60 @@ def _approved_by(code: str | None) -> str | None:
 
 
 @app.post("/api/login")
-def login(body: LoginIn) -> dict[str, Any]:
+def login(body: LoginIn, where: str = Depends(_address)) -> dict[str, Any]:
     """Admins: username and the code on their authenticator. Everyone else: username, the temporary password an Admin
     made for them, and the code on that Admin's authenticator now, so every such sign-in is approved as it happens.
     A username alone never signs anyone in."""
     name, user = body.username, auth.users().get(body.username)
-    if auth.locked(name):
+    if auth.locked(name, where):
         raise HTTPException(429, "Too many wrong tries for this username. Wait five minutes and try again.")
     if body.password is not None:
         row = store.password(name) if user and user["role"] != "Admin" else None
         if not row or not hmac.compare_digest(auth.password_digest(body.password, row["salt"]), row["digest"]):
-            auth.missed(name)
+            auth.missed(name, where)
             raise HTTPException(401, "That username and temporary password don't match, or the password has run out. "
                                      "Ask the Admin for a new one.")
         approver = _approved_by(body.approval)
         if not approver:
-            auth.missed(name)
+            auth.missed(name, where)
             raise HTTPException(401, "The approval code didn't work. Ask the Admin for the six digits showing on their "
                                      "authenticator right now.")
-        return _signed_in(user, f"pw-{row['gen']}", f"signed in with a temporary password, approved by {approver}",
+        return _signed_in(user, where, f"pw-{row['gen']}", f"signed in with a temporary password, approved by {approver}",
                           until=row["expires_at"])
     if body.code:
         row = store.totp(name) if user and user["role"] == "Admin" else None
         secret = auth.unseal(row["secret"]) if row and row["via"] == "invite" else None
         step = auth.matching_step(secret, body.code) if secret else None
         if step is None:
-            auth.missed(name)
+            auth.missed(name, where)
             raise HTTPException(401, "That username and code don't match. Codes change every 30 seconds: use the one "
                                      "showing now.")
         if not store.totp_step(name, step):
             raise HTTPException(401, "That code was already used. Wait for the next one.")
-        return _signed_in(user, "totp", "signed in with an authenticator")
+        return _signed_in(user, where, "totp", "signed in with an authenticator")
     raise HTTPException(401, "Admins: your username and the six digits on your authenticator. Everyone else: your "
                              "temporary password and the Admin's approval code.")
 
 
-def _setup_allowed(body: SetupIn, use: bool = False) -> dict[str, str]:
+def _setup_allowed(body: SetupIn, where: str, use: bool = False) -> dict[str, str]:
     """Only Admins use an authenticator, and setting one up needs a one-time code from `kavach enroll`."""
     user = auth.users().get(body.username)
-    if auth.locked(body.username):
+    if auth.locked(body.username, where):
         raise HTTPException(429, "Too many wrong tries. Wait five minutes and try again.")
     if not (user and user["role"] == "Admin" and body.setup_code
             and store.setup_code_ok(auth.setup_digest(body.setup_code), body.username, use)):
-        auth.missed(body.username)
+        auth.missed(body.username, where)
         raise HTTPException(403, "That setup code isn't valid for this username. Setup codes work once, for "
                                  f"{auth.SETUP_MINUTES} minutes: make a new one with kavach enroll <username>.")
     return user
 
 
 @app.post("/api/totp/setup")
-def totp_setup(body: SetupIn) -> dict[str, Any]:
+def totp_setup(body: SetupIn, where: str = Depends(_address)) -> dict[str, Any]:
     """A new secret for this Admin's authenticator app, as a QR code. It replaces the old one only after a code from it
     is sent back to /api/totp/confirm, so a scan that went wrong never locks anyone out. Scan it on two phones to have
     two that can sign in and approve."""
-    user = _setup_allowed(body)
+    user = _setup_allowed(body, where)
     secret = auth.new_secret()
     store.totp_pending(user["username"], auth.seal(secret), "invite")
     link = auth.link(user["username"], secret)
@@ -234,18 +238,18 @@ def totp_setup(body: SetupIn) -> dict[str, Any]:
 
 
 @app.post("/api/totp/confirm")
-def totp_confirm(body: ConfirmIn) -> dict[str, Any]:
-    _setup_allowed(body)
+def totp_confirm(body: ConfirmIn, where: str = Depends(_address)) -> dict[str, Any]:
+    _setup_allowed(body, where)
     row = store.totp(body.username)
     if not row or not row["pending"]:
         raise HTTPException(409, "Start the setup first: scan the QR code, then send a code from the app.")
     step = auth.matching_step(auth.unseal(row["pending"]) or "", body.code) if auth.unseal(row["pending"]) else None
     if step is None:
-        auth.missed(body.username)
+        auth.missed(body.username, where)
         raise HTTPException(401, "That code doesn't match the QR code just scanned. Use the six digits showing now.")
-    _setup_allowed(body, use=True)
+    _setup_allowed(body, where, use=True)
     store.totp_activate(body.username, step)
-    return _signed_in(auth.users()[body.username], "totp", "set up an authenticator and signed in")
+    return _signed_in(auth.users()[body.username], where, "totp", "set up an authenticator and signed in")
 
 
 @app.get("/api/passwords")
