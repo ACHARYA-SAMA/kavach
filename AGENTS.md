@@ -79,7 +79,7 @@ backend/kavach/
   scanner.py detectors.py   tags from headers and values; text patterns, name words, addresses, doubt()
   masking.py connectors.py store.py auth.py settings.py views.py report.py cli.py
 backend/tests/   test_kavach.py (engine), test_features.py (databases, break-glass, scores, report, CLI),
-                 test_branch.py (Tellers and Managers), test_leaks.py (blank cells, errors, weak secrets)
+                 test_branch.py (Tellers and Managers), test_leaks.py (blank cells, errors, row counts, guessing, weak secrets)
 frontend/art/    iso.mjs (colour isometric kit), machine.mjs (the hero), spots.mjs (one picture per page), build.mjs
 frontend/src/
   desk.tsx       all shared state: badge, database, purpose, question, answer. Pages and the tour use only this
@@ -109,15 +109,18 @@ frontend/src/
    *contributing* stand behind it, and nobody holds over 60% (`_check_query`, `Groups.too_small`). Then rounded to 3 figures.
    COUNT needs 5 rows. Totals inside sub-queries are masked; plain inner counts under 5 are hidden.
 6. `_column_uses` lists every place a column steers a result without being shown. Analysts can't filter on identifying data;
-   Support may look up a whole value (noted) but not search inside it. Sorting by PII is blocked (Support may sort by a plain
-   contact column). Free text is searchable for words spelled out in the query, not digits or `@`.
+   Support and branch staff may look up whole values typed as text (`MAX_TYPED` a query, `MAX_LOOKUPS` in 15 minutes, noted), never
+   values worked out in the query, and not search inside them. Sorting by PII is blocked (Support may sort by a plain
+   contact column). Free text is searchable only for
+   everyday words (`common_words`), not names, digits or `@`. Table functions, UNNEST and VALUES are refused: row counts leak.
 7. The exit check assumes 1 to 6 can be fooled. Keep it independent of lineage.
 8. Database error text goes to Admins only. Connections are read-only in the database.
 9. Break-glass returns one value from its own endpoint. Never let a grant change what a query returns.
 10. Support queries run with every bank table replaced by the same table cut down to assigned customers
     (`Scope.restrict`), counted and checked queries too. A table that can't be tied to a customer and holds tagged columns is
     refused. Tellers and Managers get the same treatment by home branch; no branch on file means no rows. Break-glass checks the assignment before any lookup and again at reveal.
-11. Nothing the user typed or a database said is written to the audit trail: `Store.log` stores `trail.statement(sql)` and
+11. Nothing the user typed or a database said is written to the audit trail: `Store.log` stores `trail.statement(sql)` (values and
+    made-up names replaced) and
     `trail.flags()`. Rows with `scrubbed = 0` go through `trail.older()` on every read.
 12. A username alone never signs anyone in. Admins: authenticator code. Everyone else: temporary password plus an Admin's
     current code (`/api/login`). A session from a temporary password is checked against the password on every request.

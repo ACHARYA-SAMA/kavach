@@ -173,6 +173,12 @@ class Store:
                for r in rows]
         return [e if e["scrubbed"] else trail.older(e) for e in out]
 
+    def lookups(self, username: str, since: float) -> int:
+        """How many queries looked someone up by a personal value."""
+        with self._lock:
+            return self._db.execute("SELECT COUNT(*) FROM audit WHERE username=? AND ts>? AND flags LIKE '%\"PII_LOOKUP\"%'",
+                                    (username, since)).fetchone()[0]
+
     def timings(self, last: int = 2000) -> dict[str, dict[str, Any]]:
         """Measured time per answered query, by database."""
         with self._lock:

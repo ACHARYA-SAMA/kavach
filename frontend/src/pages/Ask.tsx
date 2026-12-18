@@ -111,6 +111,7 @@ const STOP_TITLE: Record<string, string> = {
   NOT_A_READ: "I only read. Nothing gets changed.", MULTI_STATEMENT: "One question at a time.", UNKNOWN_TABLE: "That's not one of the bank's nine tables.",
   FORBIDDEN_FUNCTION: "That function stays locked.", VARIABLE: "No variables: they remember things between questions.", LIMIT_EXPRESSION: "LIMIT has to be a plain number.",
   SHADOWED_TABLE: "Two things can't share one name.", INFERENCE_GUARD: "Nice try. That would give someone away.", EXIT_CHECK: "Caught at the door.",
+  TOO_COMPLEX: "That question is tied in knots.", LOOKUP_LIMIT: "That's a lot of looking people up.",
   PARSE_ERROR: "I can't read that sentence.", LINEAGE_ERROR: "I can't tell where a column comes from.", DB_ERROR: "The database didn't like that.",
   PURPOSE: "That's not your job today.", EMPTY: "Write a question first.",
 };

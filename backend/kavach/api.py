@@ -68,6 +68,7 @@ def _warm_up() -> None:
             index = store.catalog_index(key)
             engine.known_names(b, index)
             engine.exit.load(b, index)
+            engine.common_words(b, index)
         except Exception:  # noqa: BLE001 - a backend failing here is reported by /api/backends
             pass
 

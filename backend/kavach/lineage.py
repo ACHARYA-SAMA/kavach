@@ -4,6 +4,7 @@ aliases, CTEs, sub-queries, UNIONs and functions cannot launder a sensitive valu
 from __future__ import annotations
 
 import re
+import threading
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
@@ -23,7 +24,7 @@ _FORBIDDEN_NODES = tuple(getattr(exp, n) for n in (
     "LoadData", "Analyze", "Kill") if hasattr(exp, n))
 _FORBIDDEN_FUNCS = {
     "load_extension", "readfile", "writefile", "edit", "fts3_tokenizer", "pg_read_file", "pg_read_binary_file",
-    "pg_sleep_for", "pg_sleep_until",
+    "pg_sleep_for", "pg_sleep_until", "repeat",
     "pg_ls_dir", "pg_stat_file", "lo_import", "lo_export", "lo_get", "dblink", "dblink_exec", "pg_sleep",
     "sleep", "benchmark", "load_file", "set_config", "pg_terminate_backend", "pg_cancel_backend",
     "pg_reload_conf", "query_to_xml", "database_to_xml", "pg_logdir_ls", "sys_exec", "sys_eval",
@@ -40,6 +41,10 @@ _PURE_FUNCS = {"total", "printf", "format", "typeof", "julianday", "strftime", "
                "quote", "zeroblob", "char", "octet_length", "likely", "unlikely", "glob"}
 _STATE_NODES = tuple(getattr(exp, n) for n in ("Parameter", "SessionParameter", "Placeholder") if hasattr(exp, n))
 _RECORD_NODES = tuple(getattr(exp, n) for n in ("TableColumn", "Table") if hasattr(exp, n))
+
+
+MAX_STEPS = 50_000      # tracing a query that doubles itself at every level would otherwise never end
+_budget = threading.local()
 
 
 class QueryRejected(Exception):
@@ -90,7 +95,8 @@ class Use:
     clause: str          # 'filter' | 'group' | 'order'
     op: str
     bare: bool = True    # the column itself is the operand (not wrapped in a function)
-    word_search: bool = False   # whole column searched for words: no digits, no @
+    patterns: tuple[str, ...] = ()   # whole column searched for text spelled out here: no digits, no @
+    typed: int = 0       # how many whole values, spelled out here as text, the column is compared with
 
 
 @dataclass
@@ -136,6 +142,11 @@ def _validate(root: exp.Expression) -> None:
             if n is not None and not isinstance(n, exp.Literal):
                 raise QueryRejected("LIMIT_EXPRESSION", "LIMIT and OFFSET must be plain numbers: the number of rows "
                                                         "returned would reveal a computed value.")
+        if (isinstance(node, (exp.Unnest, exp.Values)) or isinstance(node, exp.Lateral) and not isinstance(node.this, exp.Subquery)
+                or isinstance(node, exp.Table) and not isinstance(node.this, exp.Identifier)):
+            # how many rows these make can depend on a hidden value: LATERAL generate_series(1, ascii(pan_no))
+            raise QueryRejected("UNKNOWN_TABLE", "Table functions and VALUES lists are not allowed: query the bank "
+                                                 "tables directly.")
         if isinstance(node, exp.Func):
             name = (node.name if isinstance(node, exp.Anonymous) else node.sql_name()).lower()
             if name in _FORBIDDEN_FUNCS:
@@ -192,6 +203,9 @@ def _child_scope(scope: Scope, select: exp.Expression) -> Scope | None:
 
 
 def _trace(node: exp.Expression, scope: Scope, agg: str | None, direct: bool, ctx: Ctx) -> list[Source] | None:
+    _budget.left -= 1
+    if _budget.left < 0:
+        raise QueryRejected("TOO_COMPLEX", "This question is too deeply nested to check. Ask it more simply.")
     if isinstance(node, exp.Alias):
         return _trace(node.this, scope, agg, direct, ctx)
     if isinstance(node, _RECORD_NODES):
@@ -331,12 +345,15 @@ def _condition_uses(cond: exp.Expression, scope: Scope) -> Iterator[Use]:
             continue
         inner = operand.this if isinstance(operand, (exp.Lower, exp.Upper)) else operand
         # the pattern must be spelled out here: one built from pieces could hold any digits
-        word_search = (isinstance(inner, exp.Column) and isinstance(cond, (exp.EQ, exp.NEQ, exp.Like, exp.ILike, exp.In))
-                       and all(isinstance(o, exp.Literal) and o.is_string and not re.search(r"[\d@]", str(o.this))
-                               for o in operands if o is not operand))
+        others = [o for o in operands if o is not operand]
+        spelled = all(isinstance(o, exp.Literal) and o.is_string for o in others)
+        patterns = tuple(str(o.this) for o in others) if (
+            spelled and isinstance(inner, exp.Column) and isinstance(cond, (exp.EQ, exp.NEQ, exp.Like, exp.ILike, exp.In))
+            and not any(re.search(r"[\d@]", str(o.this)) for o in others)) else ()
         for s in t:
             if s.agg != "count":
-                yield Use(s.table, s.column, "filter", op, isinstance(operand, exp.Column) and s.direct, word_search)
+                yield Use(s.table, s.column, "filter", op, isinstance(operand, exp.Column) and s.direct, patterns,
+                          len(others) if spelled else 0)
 
 
 def _named_sources(key: exp.Expression, scope: Scope, columns: dict[str, set[str]]) -> list[Source] | None:
@@ -530,6 +547,7 @@ def analyze(sql: str, dialect: str, schema: dict[str, list[tuple[str, str]]],
             hides: Callable[[str, str], bool] | None = None) -> Analysis:
     """person_keys maps a table to the column that says whose row it is (customer, else account). hides says which
     columns this person may not see: nothing computed from them is sent to the database."""
+    _budget.left = MAX_STEPS
     d = SQLGLOT_DIALECT[dialect]
     text = sql.strip().rstrip(";").strip()
     if not text:
@@ -553,8 +571,6 @@ def analyze(sql: str, dialect: str, schema: dict[str, list[tuple[str, str]]],
                                               "a reused name can mean two things at once.")
     tables = []
     for t in original.find_all(exp.Table):
-        if not isinstance(t.this, exp.Identifier):
-            raise QueryRejected("UNKNOWN_TABLE", "Table functions are not allowed: query the bank tables directly.")
         name = t.name if dialect == "postgres" and t.this and t.this.quoted else t.name.lower()
         if name.lower() in ctes and not t.args.get("db"):
             continue

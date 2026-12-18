@@ -12,7 +12,7 @@ from typing import Any
 import sqlglot
 from sqlglot import exp
 
-from . import purposes, settings
+from . import connectors, purposes, settings
 
 WITHHELD = "[query text not kept: it was refused before it could be read safely]"
 GLASS_EVENT = "break-glass: one field of one record"
@@ -33,6 +33,8 @@ FIXED = {
     "SHADOWED_TABLE": "A WITH query reused a bank table's name.",
     "UNKNOWN_TABLE": "A table outside the bank schema was named.",
     "LINEAGE_ERROR": "A column could not be traced to where it is stored.",
+    "TOO_COMPLEX": "The query was too deeply nested to check.",
+    "LOOKUP_LIMIT": "Too many lookups by a personal value in a short time.",
     "PURPOSE": "The purpose given isn't open to this role.",
     "DB_ERROR": "The database refused the query. Its own error text can quote stored values, so it isn't kept.",
     "GLASS_ASKED": "Asked to see one masked field of one record.",
@@ -45,7 +47,7 @@ _LITERALS = (exp.Literal, exp.HexString, exp.BitString, exp.ByteString, exp.Nati
 
 
 def statement(sql: str | None, dialect: str) -> str:
-    """The query with every value replaced by ? and comments dropped. If it doesn't parse cleanly into exactly one
+    """The query with every value replaced by ?, names the user made up by alias, and comments dropped. If it doesn't parse cleanly into exactly one
     statement, a fixed note instead: never the raw text."""
     if not sql:
         return WITHHELD
@@ -57,6 +59,12 @@ def statement(sql: str | None, dialect: str) -> str:
         for node in list(tree.find_all(*_LITERALS)):
             if not isinstance(node.parent, (exp.Limit, exp.Offset)):   # a row count is not data
                 node.replace(exp.var("?"))
+        bank = {n.lower() for t, cols in connectors.get(dialect).schema().items() for n in (t, *(c for c, _ in cols))}
+        for node in tree.find_all(exp.Identifier):
+            if node.name.lower() not in bank:
+                node.replace(exp.to_identifier("alias"))
+        for node in tree.find_all(exp.Anonymous):
+            node.set("this", "unknown_function")
         return tree.sql(dialect=dialect, comments=False)
     except Exception:  # noqa: BLE001 - anything sqlglot can't handle is withheld, not stored
         return WITHHELD

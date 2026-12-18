@@ -3,6 +3,7 @@ a query that slipped past the SQL checks could not change a row."""
 from __future__ import annotations
 
 import hashlib
+import sqlite3
 import threading
 import time
 from dataclasses import dataclass, field
@@ -59,6 +60,7 @@ class Backend:
         ms = settings.STATEMENT_TIMEOUT_MS
         if self.key == "sqlite":
             cur.execute("PRAGMA query_only = ON")
+            dbapi_conn.setlimit(sqlite3.SQLITE_LIMIT_LENGTH, 1_000_000)      # no query may build a huge value
         elif self.key == "postgres":
             cur.execute("SET SESSION CHARACTERISTICS AS TRANSACTION READ ONLY")
             cur.execute(f"SET statement_timeout = {int(ms)}")
