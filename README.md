@@ -5,7 +5,9 @@
 **Kavach is a role-based data masking proxy.** It sits between a bank's staff and its databases, finds personal data on its own,
 and masks every answer to fit who is asking and why. The stored data is never changed and never copied.
 
-Built for **ZENITH '26, problem BFSI-01: Smart Data Masking System for PII Protection**. *Kavach* is Hindi for armour.
+Built for **ZENITH '26, problem BFSI-01: Smart Data Masking System for PII Protection**, where it won. *Kavach* is Hindi for armour.
+
+**Live:** https://kavach.3-108-119-191.sslip.io (all three databases). On a phone, open it and choose *Add to Home Screen*.
 
 ![The same customer seen by an Admin, a Support agent and an Analyst](docs/screenshots/after/04-compare.png)
 
@@ -159,6 +161,10 @@ docker compose exec app kavach enroll arman      # the one-time setup code for s
 
 The first start loads the data into both servers (1 to 3 minutes).
 
+**On a public server:** add `KAVACH_HOST=<a name that points at the server>` to `.env` (no domain? `<ip-with-dashes>.sslip.io`
+works), open ports 80 and 443, and start it with Caddy in front, which gets the HTTPS certificate itself:
+`docker compose -f compose.yaml -f compose.cloud.yaml up -d --build`.
+
 ### Signing in
 
 Five accounts, in `data/staff.csv`:
@@ -283,6 +289,7 @@ What is still possible, on purpose or by nature:
 - With Docker, Kavach reads the bank as `kavach_reader`, an account that can only `SELECT`. The other ways of starting it use the
   database owner's account by default, in read-only sessions: set `KAVACH_PG_URL` and `KAVACH_MYSQL_URL` to a reading account.
 - There is no HTTPS of its own. Everything listens on 127.0.0.1; put a TLS proxy in front before anyone else connects.
+  `compose.cloud.yaml` does that with Caddy, which gets the certificate itself.
 - Session tokens travel only in the `Authorization` header. A request with a token in its address is refused, so tokens stay
   out of server logs and browser history. The report and the scan stream are fetched with the header too.
 - Rule and tag changes, assignments, new passwords, sign-ins and failed sign-ins are in the audit trail too, so an Admin can't loosen a
@@ -328,11 +335,11 @@ node scripts/shots.mjs out scripts/audit.json   # contrast, names, sizes and ove
 | `frontend/src/` | The console: `pages/` for screens, `toon/` for the drawn parts |
 | `data/` | The synthetic bank (SQLite file, and SQL for PostgreSQL and MySQL), the staff file |
 | `scripts/` | Start script, load test, Postman, screenshots and accessibility audit |
-| `docs/` | Design notes, audit retention plan, pitch, screenshots |
+| `docs/` | Design notes, audit retention plan, pitch and its decks, codebase guide for the team, architecture diagram, screenshots |
 | [`SECURITY.md`](SECURITY.md) | What is protected from whom, where each control lives, known limits |
 
 ## What's next
 
-Automatic lockouts when someone's score is high, the viewer's name watermarked on every page, single sign-on, and HTTPS.
+Automatic lockouts when someone's score is high, the viewer's name watermarked on every page, and single sign-on.
 
 All data is synthetic, from the ZENITH '26 problem pack. Never call or message any phone number in it.
