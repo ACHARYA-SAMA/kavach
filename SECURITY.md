@@ -24,7 +24,8 @@ arrange a private way to share it.
 
 ## Known limits
 
-- **No HTTPS of its own.** Everything listens on 127.0.0.1. Put a TLS proxy in front before anyone else connects.
+- **No HTTPS of its own.** Everything listens on 127.0.0.1. Put a TLS proxy in front before anyone else connects
+  (`compose.cloud.yaml` adds Caddy).
 - **Patient guessing is slowed, not ended.** Balances and PIN codes can be filtered by anyone who may ask about them. A masked birth date
   shows its year, and the day can be found in a couple of hours of logged lookups.
 - **A complete identifier can be tested for existence** through the exit check, at the cost of a held answer and a red flag.

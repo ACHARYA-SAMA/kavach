@@ -1,0 +1,25 @@
+# On a public server: Caddy in front with HTTPS. In .env set KAVACH_HOST to a name that points at this machine
+# (no domain? <ip-with-dashes>.sslip.io works), open ports 80 and 443, then
+#   docker compose -f compose.yaml -f compose.cloud.yaml up -d --build
+services:
+  app:
+    environment:
+      # the app's port is bound to 127.0.0.1, so only Caddy reaches it, and Caddy overwrites X-Forwarded-For
+      # with the visitor's real address: without this every visitor shares Caddy's address and one lockout
+      FORWARDED_ALLOW_IPS: "*"
+
+  caddy:
+    image: caddy:2      # shortcut: major-version tag; pin like postgres and mysql once a version is tested here
+    environment:
+      KAVACH_HOST: ${KAVACH_HOST:?set KAVACH_HOST in .env to this server's name}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+    depends_on: [app]
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
