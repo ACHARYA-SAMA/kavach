@@ -9,11 +9,13 @@ Hackathon entry for **ZENITH '26, BFSI-01: Smart Data Masking System for PII Pro
 (https://www.zenith2k26.tech/problem-statements/?id=BFSI-01). Fictional Saffron Bank, synthetic data, 9 tables, 129,260 rows.
 Judged on: an automated PII scanner, a masking engine on at least two databases, and an interactive demo.
 
-## Status (19 December 2026)
+## Status (20 December 2026)
 
-Done and checked on the Windows laptop:
-- AWS: an old build sits behind a firewall (EC2, SQLite only, plain HTTP) and is not used for the demo. Don't open it up
-  before its image is rebuilt and it has HTTPS. Python versions pinned in `backend/constraints.txt`.
+Kavach won BFSI-01 at ZENITH '26. Done and checked on the Windows laptop:
+- Live at https://kavach.3-108-119-191.sslip.io: EC2 t3.small in ap-south-1 (Elastic IP 3.108.119.191), the full compose
+  stack (all three databases) behind Caddy with a Let's Encrypt certificate (`compose.cloud.yaml`, `Caddyfile`). Only 80 and
+  443 are open; the server's `.env` in `/opt/kavach` has its own secrets. Installable on a phone (`frontend/public/manifest.json`).
+  Python versions pinned in `backend/constraints.txt`.
 - Engine, API, CLI: 451 tests pass with SQLite, PostgreSQL 16 and MySQL 8 all live.
 - Branch staff (`teller`, `manager`): only customers whose home branch is the `branch` column of `data/staff.csv`. A Manager
   decides break-glass requests of Tellers in the same branch, never their own (`breakglass.may_decide`). Compare stays at the
@@ -33,7 +35,7 @@ Done and checked on the Windows laptop:
 - Postman collection (29 requests, 51 checks; the sign-in folder needs codes by hand), load test, accessibility audit script, CI workflow.
 
 Not done:
-- HTTPS, and PostgreSQL/MySQL in the cloud (both deliberately skipped).
+- A native phone app: the console is the phone app (Add to Home Screen).
 - An outside security audit. Our own passes (18 and 19 December) ran on SQLite and PostgreSQL, with MySQL through the tests. Everything
   they found is fixed and tested, or listed in `SECURITY.md`.
 
@@ -43,6 +45,7 @@ Not done:
 powershell -ExecutionPolicy Bypass -File scripts\start.ps1                # databases in WSL Docker + app on :8765
 powershell -ExecutionPolicy Bypass -File scripts\start.ps1 -SqliteOnly
 scripts/start.sh [--sqlite]                                               # Mac: SQLite and Homebrew PostgreSQL
+docker compose -f compose.yaml -f compose.cloud.yaml up -d                # on the server: adds Caddy and HTTPS (KAVACH_HOST in .env)
 cd backend; .venv\Scripts\kavach enroll arman                             # one-time setup code for Arman's authenticator
 cd backend; .venv\Scripts\kavach audit-clean [--apply]                    # rewrite audit rows written before scrubbing
 cd backend; .venv\Scripts\python.exe -m pytest -q                         # Mac and Linux: .venv/bin/python
