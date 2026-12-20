@@ -341,7 +341,7 @@
   .ask__side > img { display: none; }
   .rows { margin-left: 0; }
   .comic__strip { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: 18px; }
-  .panel, .panel dl { display: block; }
+  .panel, .panel dl { display: block; grid-row: auto; }
   .pipeline li { width: 64px; }
   .lineage li { grid-template-columns: 1fr 92px 1fr; }
   .lineage li > :nth-child(4) { display: none; }

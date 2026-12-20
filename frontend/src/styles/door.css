@@ -70,7 +70,7 @@
 
 /* ---------------------------------------------------------------- Access: who may sign in, who may see whom */
 .team__two { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr)); gap: 24px; align-items: start; }
-.team { display: grid; gap: 12px; }
+.team { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; }
 .team h2 { font-size: 26px; line-height: 30px; }
 .team > p { color: var(--ink-2); text-wrap: pretty; }
 .team__row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
